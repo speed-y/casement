@@ -1,0 +1,37 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: file:; style-src 'self' 'unsafe-inline'">
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    body { padding: 14px; }
+    .box { border-radius: 26px; padding: 10px; background: color-mix(in srgb, var(--base) 97%, transparent); }
+    .field { display: flex; align-items: center; gap: 12px; height: 54px; padding: 0 14px; }
+    .field .ico { color: var(--accent); }
+    .field input { flex: 1; border: 0; outline: 0; background: none; font-family: var(--display); font-size: 21px; font-weight: 500; }
+    .field input::placeholder { color: var(--dim); }
+    .results { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+    .result { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 12px; border-radius: 14px; }
+    .result.sel { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+    .result .icon { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: rgba(255,255,255,0.07); flex: none; color: var(--accent); }
+    .result .icon img { width: 26px; height: 26px; }
+    .result .t { font-weight: 650; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .result.kind-calc .t { font-family: var(--display); font-size: 20px; font-weight: 600; }
+    .result .st { font-size: 11.5px; color: var(--dim); margin-top: 1px; }
+    .result .kbd { margin-left: auto; font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; display: none; }
+    .result.sel .kbd { display: block; }
+    .hint { display: flex; gap: 16px; justify-content: center; padding: 10px 0 4px; font-size: 11.5px; color: var(--dim); }
+  </style>
+  <title>Casement launcher</title>
+</head>
+<body>
+  <div class="box surface">
+    <div class="field"><span id="glass"></span><input id="q" placeholder="Apps, settings, sums, or timer 10 min" spellcheck="false" autofocus></div>
+    <div class="results" id="results"></div>
+    <div class="hint"><span>18% of 240</span><span>timer 10 min</span><span>focus 25</span><span>Gym Fri 7am</span><span>todo call bank</span></div>
+  </div>
+  <script src="mock.js"></script>
+  <script src="launcher.js"></script>
+</body>
+</html>

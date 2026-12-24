@@ -440,6 +440,11 @@ function stashCard(): HTMLElement {
 const stack = h('div', { class: 'stack' })
 panel.append(stack)
 
+// A panel's solid area follows its size, which changes as cards arrive or grow.
+const resized = new ResizeObserver(() => reportHits())
+resized.observe(panel)
+resized.observe(popover)
+
 function renderPanel() {
   if (!panel.classList.contains('open')) return
   const keepFocus = document.activeElement === addInput
@@ -535,7 +540,14 @@ function reportHits() {
   requestAnimationFrame(() => {
     const rects = [...document.querySelectorAll<HTMLElement>('[data-hit]')]
       .filter((el) => !el.classList.contains('panel') || el.classList.contains('open'))
-      .map((el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((v) => Math.round(v)) })
+      .map((el) => {
+        const r = el.getBoundingClientRect()
+        // An open panel also claims the gap between it and the bar, so the pointer stays inside
+        // on its way down from the pill or island that opened it.
+        if (el.classList.contains('panel') && !root.classList.contains('bottom')) return [r.x, 0, r.width, r.bottom].map((v) => Math.round(v))
+        if (el.classList.contains('panel')) return [r.x, r.y, r.width, window.innerHeight - r.y].map((v) => Math.round(v))
+        return [r.x, r.y, r.width, r.height].map((v) => Math.round(v))
+      })
       .filter((r) => r[2] > 0 && r[3] > 0)
     const key = JSON.stringify(rects)
     if (key === lastHits) return
@@ -568,7 +580,7 @@ function setPanel(open: boolean) {
     if (open) flashOpening(panel)
     if (open) { setPop(null, null); renderPanel() }
     reportHits()
-  }, open ? 140 : 280)
+  }, open ? 140 : 400)
 }
 
 function setPop(kind: string | null, anchor: HTMLElement | null) {

@@ -5,7 +5,10 @@
   <link rel="stylesheet" href="styles.css">
   <style>
     body { display: grid; place-items: center; }
-    .wrap { max-width: 92vw; border-radius: 28px; padding: 18px; background: color-mix(in srgb, var(--base) 96%, transparent); }
+    .wrap { max-width: 92vw; border-radius: 28px; padding: 18px; }
+    .wrap.opening { animation: open-mid 0.32s cubic-bezier(.2, .9, .25, 1.04) both; }
+    .wrap.opening .card { animation: card-in 0.36s cubic-bezier(.2, .8, .3, 1) both; }
+    .wrap.closing { animation: close-mid 0.1s ease-in both; }
     .filter { height: 30px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; color: var(--dim); margin-bottom: 12px; }
     .filter b { color: var(--text); font-family: var(--display); font-size: 17px; font-weight: 600; letter-spacing: 0.02em; }
     .filter .caret { width: 2px; height: 18px; background: var(--accent); animation: blink 1s steps(1) infinite; }

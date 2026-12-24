@@ -36,6 +36,17 @@ pub fn wallpaper_pixels() -> Vec<u8> {
     [(c & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, ((c >> 16) & 0xFF) as u8, 255].repeat(96 * 54)
 }
 
+/// The wallpaper at up to 1600 pixels wide, as a JPEG data URL, for the frosted-glass backgrounds
+/// the pages draw inside their islands and panels.
+pub fn wallpaper_image() -> Option<String> {
+    use base64::Engine;
+    let img = image::load_from_memory(&std::fs::read(wallpaper_path()?).ok()?).ok()?;
+    let img = if img.width() > 1600 { img.resize(1600, 1600 * img.height() / img.width(), image::imageops::FilterType::Triangle) } else { img };
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(img.to_rgb8()).write_to(&mut out, image::ImageFormat::Jpeg).ok()?;
+    Some(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(out.into_inner())))
+}
+
 #[derive(Debug, Clone)]
 pub struct Toast {
     pub app: String,

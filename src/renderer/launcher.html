@@ -5,7 +5,11 @@
   <link rel="stylesheet" href="styles.css">
   <style>
     body { padding: 14px; }
-    .box { border-radius: 26px; padding: 10px; background: color-mix(in srgb, var(--base) 97%, transparent); }
+    .box { border-radius: 26px; padding: 10px; }
+    .box.opening { animation: open-down 0.34s cubic-bezier(.2, .9, .25, 1.04) both; }
+    .box.opening > * { animation: card-in 0.4s cubic-bezier(.2, .8, .3, 1) both; }
+    .box.opening > .results { animation-delay: 0.05s; }
+    .box.closing { animation: close-up 0.12s ease-in both; }
     .field { display: flex; align-items: center; gap: 12px; height: 54px; padding: 0 14px; }
     .field .ico { color: var(--accent); }
     .field input { flex: 1; border: 0; outline: 0; background: none; font-family: var(--display); font-size: 21px; font-weight: 500; }

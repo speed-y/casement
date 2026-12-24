@@ -1,7 +1,10 @@
 import { matchScore } from '../shared/search'
 import type { AppState, SwitcherState, WindowInfo } from '../shared/types'
 import { applyPalette, bridge, h } from './bridge'
+import { initGlass } from './glass'
 import { icon } from './icons'
+
+initGlass()
 
 // Alt+Tab. Rust's keyboard hook sends what was pressed while Alt is held: open, move, key, commit.
 // This page keeps the list, the filter typed so far and the selection, and tells Rust which window to switch to.
@@ -39,15 +42,21 @@ function render() {
   wrap.replaceChildren(filter, cards)
 }
 
+// Plays the closing animation, then tells Rust which window to switch to.
 function pick(w: WindowInfo | undefined) {
   sw.open = false
-  bridge().invoke('switcherPick', { hwnd: w?.hwnd ?? null })
+  wrap.classList.remove('opening')
+  wrap.classList.add('closing')
+  setTimeout(() => { bridge().invoke('switcherPick', { hwnd: w?.hwnd ?? null }); wrap.classList.remove('closing') }, 90)
 }
 
 bridge().on('switcher', (e: { type: string; delta?: number; key?: string; windows?: WindowInfo[] }) => {
   if (e.type === 'open') {
     const items = e.windows ?? []
     sw = { open: true, filter: '', selected: items.length > 1 ? ((e.delta ?? 1) > 0 ? 1 : items.length - 1) : 0, items }
+    wrap.classList.remove('opening', 'closing')
+    void wrap.offsetWidth
+    wrap.classList.add('opening')
     return render()
   }
   if (!sw.open) return

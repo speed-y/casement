@@ -67,6 +67,7 @@ static HIT_RECTS: Mutex<Vec<[f64; 4]>> = Mutex::new(Vec::new());
 static MEDIA: OnceLock<Mutex<Option<media::Watcher>>> = OnceLock::new();
 static SWITCHER_OPEN: AtomicBool = AtomicBool::new(false);
 static BAR_HIDDEN: AtomicBool = AtomicBool::new(false);
+static WALLPAPER: Mutex<Option<String>> = Mutex::new(None);
 
 fn app() -> &'static AppHandle {
     APP.get().unwrap()
@@ -388,6 +389,10 @@ fn start_background() {
         wallpaper = key;
         let p = palette::extract(&desktop::wallpaper_pixels());
         with_state(|s| s.palette = p);
+        // Sent on its own, only when it changes, so the state pushed every few seconds stays small.
+        let image = desktop::wallpaper_image();
+        *WALLPAPER.lock().unwrap() = image.clone();
+        let _ = app().emit("wallpaper", image);
     });
 
     let mut notes = desktop::Notifications::open();
@@ -472,6 +477,7 @@ fn call(cmd: String, args: Value) -> Result<Value, String> {
     let ok = Ok(Value::Null);
     match cmd.as_str() {
         "getState" => Ok(serde_json::to_value(read_state(|s| s.clone())).unwrap()),
+        "wallpaper" => Ok(json!(*WALLPAPER.lock().unwrap())),
         "hitRects" => {
             *HIT_RECTS.lock().unwrap() = serde_json::from_value(arg(a, "rects").clone()).unwrap_or_default();
             ok

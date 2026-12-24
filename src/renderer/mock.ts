@@ -39,6 +39,7 @@ if (!(window as { casement?: unknown }).casement) {
 
   const handlers: Record<string, (a: any) => unknown> = {
     getState: () => state,
+    wallpaper: () => '../assets/preview-wallpaper.jpg',
     apps: () => mockApps,
     settingsSet: ({ patch }) => { state.settings = { ...state.settings, ...patch }; emit('state', state) },
     httpGet: ({ url }) => url.includes('/users/') && url.includes('/events')
@@ -55,6 +56,8 @@ if (!(window as { casement?: unknown }).casement) {
     on: (ch, cb) => { (listeners[ch] ??= []).push(cb) },
   }
   window.casement = mock
+  // In a browser the page itself is the screen, so glass lines up with the page background.
+  Object.defineProperty(window, '__desk', { get: () => ({ x: 0, y: 0, w: innerWidth, h: innerHeight }) })
 
   // The preview wallpaper gives the page a desktop to sit on.
   const page = location.pathname.split('/').pop()

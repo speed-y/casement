@@ -3,6 +3,7 @@ import { parseQuickEvent } from '../shared/quickadd'
 import type { AppState, CalEvent } from '../shared/types'
 import { applyPalette, bridge, fmtClock, fmtTime, h } from './bridge'
 import { icon, weatherIcon, weatherWord } from './icons'
+import { initGlass } from './glass'
 import { byId, type Ctx } from './widgets'
 
 let s: AppState
@@ -51,13 +52,21 @@ function batteryGlyph(percent: number, charging: boolean): HTMLElement {
 }
 
 // Replaces only the children whose markup changed, so a button under the pointer survives a refresh.
+// New children animate in (staggered); changed ones play a short update.
 function patch(container: HTMLElement, nodes: HTMLElement[]) {
   nodes.forEach((n, i) => {
     n.dataset.sig ??= n.outerHTML
     const old = container.children[i] as HTMLElement | undefined
     if (old?.dataset.sig === n.dataset.sig) return
-    if (old) old.replaceWith(n)
-    else container.append(n)
+    if (old) {
+      // Only a changed figure ticks; a different widget in this slot enters instead.
+      n.classList.add(old.title === n.title ? 'upd' : 'enter')
+      old.replaceWith(n)
+    } else {
+      n.classList.add('enter')
+      n.style.animationDelay = `${i * 45}ms`
+      container.append(n)
+    }
   })
   while (container.children.length > nodes.length) container.lastElementChild!.remove()
   const slot = container.querySelector('[data-slot=add]')
@@ -240,9 +249,25 @@ function renderPill() {
 
   const key = cls + '|' + content.map((c) => (c instanceof HTMLElement ? c.outerHTML : String(c))).join('')
   if (pill.dataset.key === key) return
+  // The content animates in only when the pill shows something else, not on every clock tick.
+  const kind = cls + '|' + (content[1] instanceof HTMLElement ? content[1].className : '')
+  const sameKind = pill.dataset.kind === kind
   pill.dataset.key = key
+  pill.dataset.kind = kind
+  const from = pill.offsetWidth
   pill.className = `surface ${cls}`
   pill.replaceChildren(...content)
+  if (sameKind) { for (const c of pill.children) (c as HTMLElement).style.animation = 'none'; return }
+  // Grow or shrink smoothly to the new content's width.
+  pill.style.width = ''
+  const to = pill.offsetWidth
+  if (from && from !== to) {
+    pill.style.width = `${from}px`
+    void pill.offsetWidth
+    pill.style.width = `${to}px`
+    pill.addEventListener('transitionend', () => { pill.style.width = ''; fitPill(); reportHits() }, { once: true })
+  }
+  reportHits()
 }
 
 pill.addEventListener('click', () => {
@@ -270,7 +295,7 @@ addInput.addEventListener('keydown', (e) => {
 function playerCard(): HTMLElement | null {
   const m = s.media
   if (!m) return null
-  return h('div', { class: 'card' },
+  const card = h('div', { class: `card ${m.cover ? 'player-card' : ''}` },
     h('div', { class: 'player' },
       m.cover ? h('img', { src: m.cover, alt: '' }) : h('div', { class: 'card', html: icon('play', 24) }),
       h('div', {},
@@ -283,12 +308,15 @@ function playerCard(): HTMLElement | null {
       h('button', { class: 'main', html: icon(m.playing ? 'pause' : 'play', 16), title: m.playing ? 'Pause' : 'Play', onclick: () => bridge().invoke('media', { action: 'toggle' }) }),
       h('button', { html: icon('next', 16), title: 'Next', onclick: () => bridge().invoke('media', { action: 'next' }) })),
     s.settings.lyrics && s.lyrics.length ? h('div', { class: 'lyrics-line', 'data-live': 'lyric' }) : null)
+  if (m.cover) card.style.setProperty('--cover', `url("${m.cover}")`)
+  return card
 }
 
 function weatherCard(): HTMLElement {
   const w = s.weather
   if (!w) return h('div', { class: 'card' }, h('h4', { html: `${icon('cloudsun', 12)} Weather` }), h('button', { class: 'chip', onclick: () => bridge().invoke('openSettings') }, 'Set your town'))
-  return h('div', { class: 'card' },
+  const sky = w.isDay === 0 ? 'night' : weatherIcon(w.code)
+  return h('div', { class: `card sky sky-${sky}` },
     h('h4', { html: `${icon(weatherIcon(w.code), 12)} ${w.place}` }),
     h('div', { class: 'weather-now' }, h('span', { class: 'big num' }, `${w.temperature}°`), h('span', { html: icon(weatherIcon(w.code), 30) })),
     h('div', { class: 'dim', style: { marginTop: '6px', fontSize: '12px' } }, `${weatherWord(w.code)} · ${w.high}° / ${w.low}°`))
@@ -299,7 +327,7 @@ function timerCard(): HTMLElement {
   const card = h('div', { class: 'card' }, h('h4', { html: `${icon('timer', 12)} Timer` }))
   if (t && !t.finishedAt) {
     card.append(
-      h('div', { class: 'big num', 'data-live': 'timer' }),
+      h('div', { class: 'timer-ring' }, h('span', { html: ring(Math.max(0, 1 - (t.endsAt - now()) / 1000 / t.duration), 46) }), h('div', { class: 'big num', 'data-live': 'timer' })),
       h('div', { class: 'chips', style: { marginTop: '8px' } }, h('button', { class: 'chip', onclick: () => bridge().invoke('timerCancel') }, 'Cancel')))
   } else {
     card.append(h('div', { class: 'chips' }, ...[1, 5, 10, 25].map((m) =>
@@ -407,10 +435,23 @@ function weatherPopover(): HTMLElement | null {
       h('div', {}, h('div', { class: 'dim', style: { fontSize: '12px', fontWeight: '600' } }, w.place), h('div', { class: 'big num', style: { fontSize: '40px', marginTop: '4px' } }, `${w.temperature}°`)),
       h('span', { html: icon(weatherIcon(w.code), 40) })),
     h('div', { class: 'dim', style: { fontSize: '12px', marginTop: '4px' } }, `${weatherWord(w.code)} · H ${w.high}° L ${w.low}°`),
-    h('div', { class: 'forecast' }, ...w.daily.map((d) => h('div', {},
-      h('div', { class: 'dim' }, new Date(d.date + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short' })),
-      h('div', { html: icon(weatherIcon(d.code), 18) }),
-      h('div', { class: 'num' }, `${d.high}°`), h('div', { class: 'num dim' }, `${d.low}°`)))))
+    rangeBars(w.daily))
+}
+
+function rangeBars(days: { date: string; code: number; high: number; low: number }[]): HTMLElement {
+  const min = Math.min(...days.map((d) => d.low)), max = Math.max(...days.map((d) => d.high))
+  const span = Math.max(1, max - min)
+  return h('div', { style: { marginTop: '10px' } }, ...days.map((d, i) => {
+    const left = ((d.low - min) / span) * 100, width = Math.max(4, ((d.high - d.low) / span) * 100)
+    // The colour runs over the whole week's range, so a warm day shows warm colours.
+    const bar = h('i', { style: { left: `${left}%`, width: `${width}%` } })
+    bar.style.setProperty('--scale', `${(100 / width) * 100}%`)
+    bar.style.setProperty('--offset', `${(left / Math.max(1, 100 - width)) * 100}%`)
+    return h('div', { class: 'range' },
+      h('span', { class: 'dim' }, i === 0 ? 'Today' : new Date(d.date + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short' })),
+      h('span', { html: icon(weatherIcon(d.code), 16) }),
+      h('span', { class: 'lo num' }, `${d.low}°`), h('span', { class: 'track' }, bar), h('span', { class: 'num' }, `${d.high}°`))
+  }))
 }
 
 function widgetPopover(id: string): HTMLElement | null {
@@ -463,6 +504,7 @@ function setPanel(open: boolean) {
   panelTimer = window.setTimeout(() => {
     if (open === panel.classList.contains('open')) return
     if (!open && panel.contains(document.activeElement) && document.hasFocus()) return
+    if (open) panel.style.setProperty('--from-x', `${Math.max(0, (440 - pill.offsetWidth) / 2)}px`)
     panel.classList.toggle('open', open)
     if (open) { setPop(null, null); renderPanel() }
     reportHits()
@@ -477,6 +519,7 @@ function setPop(kind: string | null, anchor: HTMLElement | null) {
       popAnchor = anchor
       panel.classList.remove('open')
       renderPopover()
+      popover.style.setProperty('--from-x', `${Math.max(0, (popover.offsetWidth - anchor!.offsetWidth) / 2)}px`)
       popover.classList.add('open')
       reportHits()
     } else if (!kind) {
@@ -527,6 +570,7 @@ function render() {
   loadWidgets()
 }
 
+initGlass()
 bridge().on('state', (next: AppState) => { s = next; render() })
 bridge().invoke<AppState>('getState').then((st) => { if (st) { s = st; render() } })
 

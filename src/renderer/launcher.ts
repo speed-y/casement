@@ -1,7 +1,18 @@
 import { search, type AppEntry } from '../shared/search'
 import type { AppState, LauncherResult } from '../shared/types'
 import { applyPalette, bridge, h } from './bridge'
+import { initGlass } from './glass'
 import { icon } from './icons'
+
+initGlass()
+const box = document.querySelector('.box') as HTMLElement
+
+// Plays the closing animation, then asks Rust to hide the window.
+function hide() {
+  box.classList.remove('opening')
+  box.classList.add('closing')
+  setTimeout(() => { bridge().invoke('launcherHide'); box.classList.remove('closing') }, 110)
+}
 
 const q = document.getElementById('q') as HTMLInputElement
 const list = document.getElementById('results')!
@@ -46,7 +57,7 @@ function run(i: number) {
   const b = bridge()
   const [kind, ...restParts] = r.id.split(':')
   const rest = restParts.join(':')
-  b.invoke('launcherHide')
+  hide()
   switch (kind) {
     case 'calc': b.invoke('copy', { text: rest }); break
     case 'timer': { const [secs, label] = rest.split(':'); b.invoke('timerStart', { seconds: Number(secs), label }); break }
@@ -72,10 +83,15 @@ q.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowDown') { selected = Math.min(results.length - 1, selected + 1); render(); e.preventDefault() }
   else if (e.key === 'ArrowUp') { selected = Math.max(0, selected - 1); render(); e.preventDefault() }
   else if (e.key === 'Enter') run(selected)
-  else if (e.key === 'Escape') { q.value = ''; bridge().invoke('launcherHide') }
+  else if (e.key === 'Escape') { q.value = ''; hide() }
 })
 
-bridge().on('launcher', () => { q.value = ''; q.focus(); refresh(); loadApps() })
+bridge().on('launcher', () => {
+  box.classList.remove('opening', 'closing')
+  void box.offsetWidth
+  box.classList.add('opening')
+  q.value = ''; q.focus(); refresh(); loadApps()
+})
 bridge().on('state', (s: AppState) => { state = s; applyPalette(s) })
 bridge().invoke<AppState>('getState').then((s) => { if (s) { state = s; applyPalette(s) } loadApps() })
 refresh()

@@ -29,7 +29,7 @@ if (!(window as { casement?: unknown }).casement) {
     palette: { base: '#1b120d', accent: '#f0703b', text: '#f6f4f0' },
     toast: null,
     code: pill === 'code' ? { value: '482913', app: 'Messages', at: t } : null,
-    quick: { wifi: true, bluetooth: false, nightLight: false },
+    quick: { wifi: true, bluetooth: false },
     notices: [
       { app: 'Chat', title: 'Sam', body: 'Dinner at 7? Bring the good bread', at: t - 4 * 60000 },
       { app: 'Mail', title: 'Invoice #2041 paid', body: 'Thanks, the payment for December has gone through.', at: t - 38 * 60000 },

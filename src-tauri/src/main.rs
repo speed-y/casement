@@ -46,7 +46,7 @@ struct AppState {
     system: Value,
     battery: Value,
     volume: Value,
-    /// Quick-settings switches: wifi, bluetooth and nightLight, each true, false or null (not on this PC).
+    /// Quick-settings radios: wifi and bluetooth, each true, false or null (not on this PC).
     quick: Value,
     weather: Value,
     events: Vec<Value>,
@@ -416,7 +416,7 @@ fn start_background() {
         });
     });
 
-    every(Duration::from_secs(3), refresh_quick);
+    every(Duration::from_secs(3), || if now_ms() > QUICK_SETTLING.load(Ordering::SeqCst) { refresh_quick() });
 
     // Checked often, so the island and slider follow the volume keys straight away.
     every(Duration::from_millis(200), || {
@@ -510,8 +510,11 @@ fn start_background() {
 
 /// The bar window is taller than the bar so panels can unfold. Clicks pass through it except over
 /// what the page reports as solid (islands, the pill, open panels), checked against the cursor here.
+/// Until when a radio that was just switched is left to settle before it is read again.
+static QUICK_SETTLING: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
 fn refresh_quick() {
-    let q = json!({ "wifi": quick::radio_on(true), "bluetooth": quick::radio_on(false), "nightLight": quick::night_light_on() });
+    let q = json!({ "wifi": quick::radio_on(true), "bluetooth": quick::radio_on(false) });
     if read_state(|s| s.quick != q) { with_state(|s| s.quick = q); }
 }
 
@@ -673,16 +676,14 @@ fn call(cmd: String, args: Value) -> Result<Value, String> {
             ok
         }
         "quickToggle" => {
-            let on = !read_state(|st| st.quick[s(a, "what")].as_bool().unwrap_or(false));
-            match s(a, "what").as_str() {
-                "wifi" => quick::set_radio(true, on),
-                "bluetooth" => quick::set_radio(false, on),
-                "nightLight" => quick::set_night_light(on),
-                _ => {}
-            }
-            refresh_quick();
-            // Radios take a moment to settle; look again shortly so the tile catches up.
-            std::thread::spawn(|| { std::thread::sleep(Duration::from_millis(1200)); refresh_quick(); });
+            let what = s(a, "what");
+            let on = !read_state(|st| st.quick[&what].as_bool().unwrap_or(false));
+            quick::set_radio(what == "wifi", on);
+            // A radio reports its new state only once it has settled, so the tile shows the switch
+            // straight away and the next checks correct it if the switch failed.
+            with_state(|st| st.quick[&what] = json!(on));
+            QUICK_SETTLING.store(now_ms() + 4000, Ordering::SeqCst);
+            std::thread::spawn(|| { std::thread::sleep(Duration::from_secs(4)); refresh_quick(); });
             ok
         }
         // Windows' own sound output picker (Win+Ctrl+V).

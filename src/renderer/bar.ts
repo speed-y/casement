@@ -466,8 +466,8 @@ function quickPopover(): HTMLElement {
   window.addEventListener('blur', () => { sliding = false }, { once: true })
   const tile = (ico: string, label: string, fn: () => void, on?: boolean) => h('button', { class: `tile ${on ? 'on' : ''}`, onclick: fn, html: `${icon(ico, 18)}<span>${label}</span>` })
   const uri = (u: string) => () => bridge().invoke('openUri', { uri: u })
-  // A switch flips the setting itself; where this PC lacks it, the tile opens its Settings page.
-  const toggle = (ico: string, label: string, what: 'wifi' | 'bluetooth' | 'nightLight', page: string) => {
+  // A radio tile switches the radio itself; where this PC lacks it, the tile opens its Settings page.
+  const toggle = (ico: string, label: string, what: 'wifi' | 'bluetooth', page: string) => {
     const on = s.quick[what]
     return on == null ? tile(ico, label, uri(page)) : tile(ico, label, () => bridge().invoke('quickToggle', { what }), on)
   }
@@ -479,7 +479,8 @@ function quickPopover(): HTMLElement {
       toggle('wifi', 'Wi-Fi', 'wifi', 'ms-settings:network-wifi'),
       toggle('bluetooth', 'Bluetooth', 'bluetooth', 'ms-settings:bluetooth'),
       tile('volume', 'Output', () => bridge().invoke('audioPicker')),
-      toggle('moon', 'Night light', 'nightLight', 'ms-settings:nightlight'),
+      // Windows ignores Night light changes made outside Settings, so this tile opens it.
+      tile('moon', 'Night light', uri('ms-settings:nightlight')),
       tile('snip', 'Screenshot', uri('ms-screenclip:')),
       tile('lock', 'Lock', () => bridge().invoke('lock')),
     ),

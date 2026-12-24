@@ -238,6 +238,8 @@ input { font: inherit; color: inherit; }
 .tile { height: 58px; border-radius: 14px; background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.04)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; font-size: 11px; font-weight: 600; }
 .tile:hover { background: rgba(255, 255, 255, 0.13); }
 .tile .ico { color: var(--accent); }
+.tile.on { background: var(--accent); color: var(--base); box-shadow: none; }
+.tile.on .ico { color: var(--base); }
 .slider { display: flex; align-items: center; gap: 10px; margin: 4px 2px 12px; }
 .slider input { flex: 1; accent-color: var(--accent); }
 /* A week of range bars: each day's low-to-high span on the week's common scale. */

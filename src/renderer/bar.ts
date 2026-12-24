@@ -463,17 +463,22 @@ function quickPopover(): HTMLElement {
   vol.addEventListener('pointerdown', () => { sliding = true })
   // The drag can end anywhere, even outside the bar.
   window.addEventListener('pointerup', () => { sliding = false }, { once: true, capture: true })
-  const tile = (ico: string, label: string, fn: () => void) => h('button', { class: 'tile', onclick: fn, html: `${icon(ico, 18)}<span>${label}</span>` })
+  const tile = (ico: string, label: string, fn: () => void, on?: boolean) => h('button', { class: `tile ${on ? 'on' : ''}`, onclick: fn, html: `${icon(ico, 18)}<span>${label}</span>` })
   const uri = (u: string) => () => bridge().invoke('openUri', { uri: u })
+  // A switch flips the setting itself; where this PC lacks it, the tile opens its Settings page.
+  const toggle = (ico: string, label: string, what: 'wifi' | 'bluetooth' | 'nightLight', page: string) => {
+    const on = s.quick[what]
+    return on == null ? tile(ico, label, uri(page)) : tile(ico, label, () => bridge().invoke('quickToggle', { what }), on)
+  }
   return h('div', {},
     h('div', { class: 'slider' },
       h('button', { html: icon(s.volume.muted ? 'mute' : 'volume', 16), title: 'Mute', onclick: () => bridge().invoke('volume', { muted: !s.volume.muted }) }), vol,
       level),
     h('div', { class: 'tiles' },
-      tile('wifi', 'Wi-Fi', uri('ms-settings:network-wifi')),
-      tile('bluetooth', 'Bluetooth', uri('ms-settings:bluetooth')),
-      tile('volume', 'Output', uri('ms-settings:sound')),
-      tile('moon', 'Night light', uri('ms-settings:nightlight')),
+      toggle('wifi', 'Wi-Fi', 'wifi', 'ms-settings:network-wifi'),
+      toggle('bluetooth', 'Bluetooth', 'bluetooth', 'ms-settings:bluetooth'),
+      tile('volume', 'Output', () => bridge().invoke('audioPicker')),
+      toggle('moon', 'Night light', 'nightLight', 'ms-settings:nightlight'),
       tile('snip', 'Screenshot', uri('ms-screenclip:')),
       tile('lock', 'Lock', () => bridge().invoke('lock')),
     ),

@@ -123,6 +123,8 @@ export interface AppState {
   code: { value: string; app: string; at: number } | null
   /** The latest notification, shown briefly in the pill. */
   notice: { app: string; title: string; body: string; at: number } | null
+  /** Quick-settings switches; null when the PC has no such radio or setting. */
+  quick: { wifi?: boolean | null; bluetooth?: boolean | null; nightLight?: boolean | null }
   /** The latest notifications, newest first. */
   notices: { app: string; title: string; body: string; at: number }[]
   accounts: { google?: boolean; microsoft?: boolean; notifications?: boolean }

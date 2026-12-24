@@ -12,7 +12,7 @@ mod services;
 
 use casement_core::palette;
 use native::host::{self, HostEvent};
-use native::{desktop, media, shell, system, util};
+use native::{desktop, media, quick, shell, system, util};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -46,6 +46,8 @@ struct AppState {
     system: Value,
     battery: Value,
     volume: Value,
+    /// Quick-settings switches: wifi, bluetooth and nightLight, each true, false or null (not on this PC).
+    quick: Value,
     weather: Value,
     events: Vec<Value>,
     todos: Value,
@@ -399,6 +401,8 @@ fn start_background() {
         });
     });
 
+    every(Duration::from_secs(3), refresh_quick);
+
     // Checked often, so the island and slider follow the volume keys straight away.
     every(Duration::from_millis(200), || {
         let (level, muted) = system::volume();
@@ -491,6 +495,11 @@ fn start_background() {
 
 /// The bar window is taller than the bar so panels can unfold. Clicks pass through it except over
 /// what the page reports as solid (islands, the pill, open panels), checked against the cursor here.
+fn refresh_quick() {
+    let q = json!({ "wifi": quick::radio_on(true), "bluetooth": quick::radio_on(false), "nightLight": quick::night_light_on() });
+    if read_state(|s| s.quick != q) { with_state(|s| s.quick = q); }
+}
+
 fn start_hit_testing() {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
@@ -643,6 +652,19 @@ fn call(cmd: String, args: Value) -> Result<Value, String> {
             if !code.is_empty() && util::copy_text(&code) { with_state(|st| st.code = Value::Null); toast(&format!("Copied {code}")); }
             ok
         }
+        "quickToggle" => {
+            let on = !read_state(|st| st.quick[s(a, "what")].as_bool().unwrap_or(false));
+            match s(a, "what").as_str() {
+                "wifi" => quick::set_radio(true, on),
+                "bluetooth" => quick::set_radio(false, on),
+                "nightLight" => quick::set_night_light(on),
+                _ => {}
+            }
+            refresh_quick();
+            ok
+        }
+        // Windows' own sound output picker (Win+Ctrl+V).
+        "audioPicker" => { util::send_keys(&[(0x5B, false), (0x11, false), (0x56, false), (0x56, true), (0x11, true), (0x5B, true)]); ok }
         "noticesClear" => { with_state(|st| st.notices.clear()); ok }
         "dismiss" => { with_state(|st| { st.code = Value::Null; st.notice = Value::Null; }); ok }
         "openSettings" => { run_main(open_settings); ok }
@@ -729,6 +751,7 @@ fn main() {
                 system: json!({ "cpu": 0, "memory": 0, "memoryUsedGB": 0, "cpuHistory": [], "disks": [], "netDown": 0, "netUp": 0, "uptime": 0, "processes": 0 }),
                 battery: json!({ "present": false, "percent": 100, "charging": false }),
                 volume: json!({ "level": 0, "muted": false }),
+                quick: json!({}),
                 weather: Value::Null,
                 events: vec![],
                 todos: saved["todos"].clone(),

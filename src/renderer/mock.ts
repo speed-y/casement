@@ -29,6 +29,7 @@ if (!(window as { casement?: unknown }).casement) {
     palette: { base: '#1b120d', accent: '#f0703b', text: '#f6f4f0' },
     toast: null,
     code: pill === 'code' ? { value: '482913', app: 'Messages', at: t } : null,
+    quick: { wifi: true, bluetooth: false, nightLight: false },
     notices: [
       { app: 'Chat', title: 'Sam', body: 'Dinner at 7? Bring the good bread', at: t - 4 * 60000 },
       { app: 'Mail', title: 'Invoice #2041 paid', body: 'Thanks, the payment for December has gone through.', at: t - 38 * 60000 },
@@ -52,6 +53,7 @@ if (!(window as { casement?: unknown }).casement) {
       : { status: 0, body: '' },
     timerStart: ({ seconds, label }) => { state.timer = { label, duration: seconds, endsAt: Date.now() + seconds * 1000 }; emit('state', state) },
     volume: ({ level, muted }) => { state.volume = { level: level ?? state.volume.level, muted: muted ?? state.volume.muted }; emit('state', state) },
+    quickToggle: ({ what }) => { state.quick = { ...state.quick, [what]: !state.quick[what as 'wifi'] }; emit('state', state) },
     timerCancel: () => { state.timer = null; emit('state', state) },
     todoToggle: ({ id }) => { state.todos = state.todos.map((x) => (x.id === id ? { ...x, done: !x.done } : x)); emit('state', state) },
     media: () => { if (state.media) { state.media = { ...state.media, playing: !state.media.playing, updatedAt: Date.now() }; emit('state', state) } },

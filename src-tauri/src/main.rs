@@ -197,6 +197,7 @@ fn create_windows() {
     host::set_launcher(hwnd(&launcher));
     let l = launcher.clone();
     launcher.on_window_event(move |e| if let WindowEvent::Focused(false) = e {
+        util::trace(&format!("launcher blur fg={}", util::foreground()));
         // Focus can flicker away while the launcher is still being brought forward (for example when
         // a second casement.exe exits); take it back instead of closing.
         // Never from inside this handler: changing focus during a focus change hangs the window.
@@ -204,7 +205,11 @@ fn create_windows() {
             let h = util::hwnd_str(hwnd(&l));
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(30));
-                if LAUNCHER_SHOWN.load(Ordering::SeqCst) != 0 { util::focus(util::hwnd_from(&h)); }
+                if LAUNCHER_SHOWN.load(Ordering::SeqCst) == 0 { return; }
+                util::focus(util::hwnd_from(&h));
+                // Something else really took focus (Start, say): close rather than linger unfocused.
+                std::thread::sleep(Duration::from_millis(60));
+                if util::foreground() != h { util::trace("launcher refocus failed, hiding"); hide_launcher(); }
             });
             return;
         }
@@ -237,6 +242,7 @@ static BEFORE_LAUNCHER: Mutex<String> = Mutex::new(String::new());
 /// in line, which can be the Start menu's, and activating that opens Start.
 fn hide_launcher() {
     let Some(l) = win("launcher") else { return };
+    util::trace("hide_launcher");
     LAUNCHER_SHOWN.store(0, Ordering::SeqCst);
     if util::foreground_is_own().is_some() { util::focus(util::hwnd_from(&BEFORE_LAUNCHER.lock().unwrap())); }
     let _ = l.hide();
@@ -244,6 +250,7 @@ fn hide_launcher() {
 
 fn toggle_launcher() {
     let Some(l) = win("launcher") else { return };
+    util::trace(&format!("toggle_launcher visible={}", l.is_visible().unwrap_or(false)));
     if l.is_visible().unwrap_or(false) { hide_launcher(); return; }
     if now_ms().saturating_sub(LAUNCHER_BLURRED.load(Ordering::SeqCst)) < 600 { return; }
     if let Ok(Some(mon)) = l.primary_monitor() {
@@ -285,7 +292,7 @@ fn close_switcher(target: Option<&str>) {
 fn on_host_event(e: HostEvent) {
     match e {
         HostEvent::Launcher => toggle_launcher(),
-        HostEvent::LauncherClose => hide_launcher(),
+        HostEvent::LauncherClose => { util::trace("LauncherClose event"); hide_launcher() }
         HostEvent::Switcher { kind: "open", delta, .. } => open_switcher(delta),
         HostEvent::Switcher { kind, delta, key } => {
             if SWITCHER_OPEN.load(Ordering::SeqCst) { let _ = app().emit_to("switcher", "switcher", json!({ "type": kind, "delta": delta, "key": key })); }

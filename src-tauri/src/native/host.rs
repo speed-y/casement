@@ -122,11 +122,12 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
     let pass = || CallNextHookEx(None, code, wparam, lparam);
 
     if vk == VK_LWIN || vk == VK_RWIN {
+        let launcher = HWND(LAUNCHER.load(Ordering::SeqCst) as *mut _);
+        super::util::trace(&format!("win {} launcher={:?} visible={} fg={:?} held={} down_before={}", if down { "down" } else { "up" }, launcher.0, IsWindowVisible(launcher).as_bool(), GetForegroundWindow().0, WIN_HELD.load(Ordering::SeqCst), WIN_DOWN.load(Ordering::SeqCst)));
         if down {
             if !WIN_DOWN.swap(true, Ordering::SeqCst) {
                 WIN_COMBO.store(false, Ordering::SeqCst);
                 // With the launcher open, Windows never sees this press, so it cannot open Start.
-                let launcher = HWND(LAUNCHER.load(Ordering::SeqCst) as *mut _);
                 let held = LAUNCHER_ON.load(Ordering::SeqCst) && IsWindowVisible(launcher).as_bool();
                 WIN_HELD.store(held, Ordering::SeqCst);
                 // A lone Windows key opens Start whenever the launcher has focus, even with the key

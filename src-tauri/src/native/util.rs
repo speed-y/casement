@@ -55,6 +55,17 @@ pub fn focus(h: HWND) {
     }
 }
 
+/// Diagnostic timing, written to %TEMP%\\casement-trace.log only when CASEMENT_TRACE is set.
+pub fn trace(msg: &str) {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let ms = START.get_or_init(std::time::Instant::now).elapsed().as_millis();
+    if std::env::var_os("CASEMENT_TRACE").is_none() { return; }
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("casement-trace.log")) {
+        let _ = writeln!(f, "{ms:>7} {msg}");
+    }
+}
+
 /// The window in front, as the string handle the rest of Casement uses.
 pub fn foreground() -> String { hwnd_str(unsafe { GetForegroundWindow() }) }
 

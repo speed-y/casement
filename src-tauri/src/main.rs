@@ -218,9 +218,20 @@ fn open_settings() {
 /// before the key-up toggles the launcher, so a toggle just after that counts as closing it.
 static LAUNCHER_BLURRED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
+/// The window that was in front when the launcher opened.
+static BEFORE_LAUNCHER: Mutex<String> = Mutex::new(String::new());
+
+/// Gives focus back before hiding: a focused window that hides hands focus to the next window
+/// in line, which can be the Start menu's, and activating that opens Start.
+fn hide_launcher() {
+    let Some(l) = win("launcher") else { return };
+    if util::foreground_is_own().is_some() { util::focus(util::hwnd_from(&BEFORE_LAUNCHER.lock().unwrap())); }
+    let _ = l.hide();
+}
+
 fn toggle_launcher() {
     let Some(l) = win("launcher") else { return };
-    if l.is_visible().unwrap_or(false) { let _ = l.hide(); return; }
+    if l.is_visible().unwrap_or(false) { hide_launcher(); return; }
     if now_ms().saturating_sub(LAUNCHER_BLURRED.load(Ordering::SeqCst)) < 600 { return; }
     if let Ok(Some(mon)) = l.primary_monitor() {
         let scale = mon.scale_factor();
@@ -228,6 +239,7 @@ fn toggle_launcher() {
         let w = (680.0 * scale) as i32;
         let _ = l.set_position(PhysicalPosition::new(pos.x + (size.width as i32 - w) / 2, pos.y + (size.height as f64 * 0.16) as i32));
     }
+    if util::foreground_is_own().is_none() { *BEFORE_LAUNCHER.lock().unwrap() = util::foreground(); }
     let _ = l.show();
     util::focus(hwnd(&l));
     let _ = app().emit_to("launcher", "launcher", json!({ "open": true }));
@@ -602,7 +614,7 @@ fn call(cmd: String, args: Value) -> Result<Value, String> {
         "dismiss" => { with_state(|st| { st.code = Value::Null; st.notice = Value::Null; }); ok }
         "openSettings" => { run_main(open_settings); ok }
         "openLauncher" => { run_main(toggle_launcher); ok }
-        "launcherHide" => { if let Some(l) = win("launcher") { let _ = l.hide(); } ok }
+        "launcherHide" => { hide_launcher(); ok }
         "openUri" => { util::open(&s(a, "uri")); ok }
         "lock" => { unsafe { let _ = windows::Win32::System::Shutdown::LockWorkStation(); } ok }
         "apps" => Ok(serde_json::to_value(std::thread::spawn(shell::apps).join().unwrap_or_default()).unwrap()),

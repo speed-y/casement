@@ -51,6 +51,7 @@ if (!(window as { casement?: unknown }).casement) {
       ? { status: 200, body: JSON.stringify(Array.from({ length: 13 }, (_, i) => ({ type: i % 3 ? 'PushEvent' : 'PullRequestEvent', repo: { name: 'sample/casement' }, created_at: new Date().toISOString() }))) }
       : { status: 0, body: '' },
     timerStart: ({ seconds, label }) => { state.timer = { label, duration: seconds, endsAt: Date.now() + seconds * 1000 }; emit('state', state) },
+    volume: ({ level, muted }) => { state.volume = { level: level ?? state.volume.level, muted: muted ?? state.volume.muted }; emit('state', state) },
     timerCancel: () => { state.timer = null; emit('state', state) },
     todoToggle: ({ id }) => { state.todos = state.todos.map((x) => (x.id === id ? { ...x, done: !x.done } : x)); emit('state', state) },
     media: () => { if (state.media) { state.media = { ...state.media, playing: !state.media.playing, updatedAt: Date.now() }; emit('state', state) } },

@@ -460,7 +460,8 @@ function quickPopover(): HTMLElement {
   const vol = h('input', { type: 'range', min: '0', max: '100', value: String(Math.round(s.volume.level * 100)) })
   vol.addEventListener('input', () => bridge().invoke('volume', { level: Number(vol.value) / 100 }))
   vol.addEventListener('pointerdown', () => { sliding = true })
-  vol.addEventListener('pointerup', () => { sliding = false })
+  // The drag can end anywhere, even outside the bar.
+  window.addEventListener('pointerup', () => { sliding = false }, { once: true, capture: true })
   const tile = (ico: string, label: string, fn: () => void) => h('button', { class: 'tile', onclick: fn, html: `${icon(ico, 18)}<span>${label}</span>` })
   const uri = (u: string) => () => bridge().invoke('openUri', { uri: u })
   return h('div', {},
@@ -520,6 +521,9 @@ let popKind: string | null = null
 let popAnchor: HTMLElement | null = null
 
 function renderPopover() {
+  // Islands are rebuilt when their figures change (the volume island while you drag its slider), so
+  // follow the current island of this kind rather than the one that opened the popover.
+  if (popKind && !popAnchor?.isConnected) popAnchor = document.querySelector<HTMLElement>(`[data-pop="${CSS.escape(popKind)}"]`)
   if (!popKind || !popAnchor || sliding) return
   const body = popKind === 'quick' ? quickPopover() : popKind === 'weather' ? weatherPopover() : popKind.startsWith('w:') ? widgetPopover(popKind.slice(2)) : calendarCard()
   if (!body) return
@@ -586,7 +590,9 @@ function setPanel(open: boolean) {
 function setPop(kind: string | null, anchor: HTMLElement | null) {
   clearTimeout(popTimer)
   const apply = () => {
-    if (kind && (kind !== popKind || anchor !== popAnchor)) {
+    if (kind && kind === popKind) {
+      popAnchor = anchor
+    } else if (kind) {
       popKind = kind
       popAnchor = anchor
       panel.classList.remove('open')
@@ -595,8 +601,8 @@ function setPop(kind: string | null, anchor: HTMLElement | null) {
       popover.classList.add('open')
       flashOpening(popover)
       reportHits()
-    } else if (!kind) {
-      if (popover.contains(document.activeElement) && document.hasFocus()) return
+    } else {
+      if (sliding || (popover.contains(document.activeElement) && document.hasFocus())) return
       popKind = null
       popAnchor = null
       popover.classList.remove('open')

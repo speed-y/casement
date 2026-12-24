@@ -255,6 +255,9 @@ pill.addEventListener('click', () => {
 // ---------- Panel under the pill ----------
 
 const addInput = h('input', { class: 'add', placeholder: 'Add to today: Dentist 3pm, or a thing to do' })
+// The bar window cannot take focus (so clicking it leaves your app in front), except while typing here.
+addInput.addEventListener('mousedown', () => { bridge().invoke('barKeyboard', { on: true }).then(() => addInput.focus()) })
+addInput.addEventListener('blur', () => bridge().invoke('barKeyboard', { on: false }))
 addInput.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || !addInput.value.trim()) return
   const text = addInput.value.trim()

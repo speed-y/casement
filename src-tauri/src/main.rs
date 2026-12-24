@@ -147,17 +147,32 @@ fn page(label: &str, file: &str) -> WebviewWindowBuilder<'static, tauri::Wry, Ap
     WebviewWindowBuilder::new(app(), label, WebviewUrl::App(format!("renderer/{file}").into()))
 }
 
-fn place_bar() {
-    let Some(bar) = win("bar") else { return };
-    let Ok(Some(mon)) = bar.primary_monitor() else { return };
+/// Where the bar window belongs: the full width of the primary screen, at its top or bottom edge,
+/// inside the strip it reserves rather than in the work area below it.
+fn bar_rect() -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>, f64)> {
+    let mon = win("bar")?.primary_monitor().ok()??;
     let scale = mon.scale_factor();
     let (pos, size) = (mon.position(), mon.size());
     let h = ((BAR_HEIGHT + PANEL_ROOM) * scale).round() as u32;
-    let bottom = setting("position") == "bottom";
-    let y = if bottom { pos.y + size.height as i32 - h as i32 } else { pos.y };
-    let _ = bar.set_size(PhysicalSize::new(size.width, h));
-    let _ = bar.set_position(PhysicalPosition::new(pos.x, y));
-    if !smoke() { host::set_appbar(bottom, (BAR_HEIGHT * scale).round() as i32); }
+    let y = if setting("position") == "bottom" { pos.y + size.height as i32 - h as i32 } else { pos.y };
+    Some((PhysicalPosition::new(pos.x, y), PhysicalSize::new(size.width, h), scale))
+}
+
+fn place_bar() {
+    let (Some(bar), Some((pos, size, scale))) = (win("bar"), bar_rect()) else { return };
+    // Reserve the strip first: Windows moves windows out of a newly reserved strip, so the bar
+    // is placed after the reservation, and keep_bar_in_place corrects any later move.
+    if !smoke() { host::set_appbar(setting("position") == "bottom", (BAR_HEIGHT * scale).round() as i32); }
+    let _ = bar.set_size(size);
+    let _ = bar.set_position(pos);
+}
+
+fn keep_bar_in_place() {
+    let (Some(bar), Some((pos, size, _))) = (win("bar"), bar_rect()) else { return };
+    if bar.outer_position().ok() != Some(pos) || bar.outer_size().ok() != Some(size) {
+        let _ = bar.set_size(size);
+        let _ = bar.set_position(pos);
+    }
 }
 
 // Windows are shown and hidden only through Tauri, never with native calls: Tauri reapplies its own
@@ -165,7 +180,7 @@ fn place_bar() {
 // believes is hidden.
 fn create_windows() {
     // The bar is created visible and unfocused (shown without taking focus), already in place.
-    let mut builder = page("bar", "bar.html").transparent(true).decorations(false).always_on_top(true).skip_taskbar(true).shadow(false).resizable(false).focused(false).visible(true);
+    let mut builder = page("bar", "bar.html").transparent(true).decorations(false).always_on_top(true).skip_taskbar(true).shadow(false).resizable(false).focused(false).focusable(false).visible(true);
     if let Ok(Some(mon)) = app().primary_monitor() {
         let scale = mon.scale_factor();
         let (pos, size) = (mon.position(), mon.size());
@@ -403,9 +418,11 @@ fn start_background() {
         }
     });
 
-    // Explorer shows its taskbar again after it restarts or the Start menu opens.
+    // Explorer shows its taskbar again after it restarts or the Start menu opens, and Windows may
+    // move the bar out of its strip when the work area changes.
     every(Duration::from_millis(1500), || {
         if shell::taskbar_hidden_wanted() { shell::hide_taskbar(); }
+        keep_bar_in_place();
     });
 
     every(Duration::from_millis(50), || {
@@ -466,6 +483,15 @@ fn call(cmd: String, args: Value) -> Result<Value, String> {
             ok
         }
         "focus" => { util::focus(util::hwnd_from(&s(a, "hwnd"))); ok }
+        // The bar never takes focus, like the taskbar, except while someone types in its input field.
+        "barKeyboard" => {
+            if let Some(bar) = win("bar") {
+                let on = a["on"].as_bool().unwrap_or(false);
+                let _ = bar.set_focusable(on);
+                if on { let _ = bar.set_focus(); }
+            }
+            ok
+        }
         "media" => {
             if let Some(w) = MEDIA.get().and_then(|m| m.lock().ok()).as_ref().and_then(|g| g.as_ref().map(|w| { w.control(&s(a, "action")); })) { let _ = w; }
             ok

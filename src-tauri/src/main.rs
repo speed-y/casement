@@ -195,7 +195,10 @@ fn create_windows() {
 
     let launcher = page("launcher", "launcher.html").inner_size(680.0, 520.0).transparent(true).decorations(false).always_on_top(true).skip_taskbar(true).shadow(false).resizable(false).visible(false).build().expect("launcher window");
     let l = launcher.clone();
-    launcher.on_window_event(move |e| if let WindowEvent::Focused(false) = e { let _ = l.hide(); });
+    launcher.on_window_event(move |e| if let WindowEvent::Focused(false) = e {
+        if l.is_visible().unwrap_or(false) { LAUNCHER_BLURRED.store(now_ms(), Ordering::SeqCst); }
+        let _ = l.hide();
+    });
 
     // Never focusable, so the app being switched from keeps focus and receives the switch.
     page("switcher", "switcher.html").transparent(true).decorations(false).always_on_top(true).skip_taskbar(true).shadow(false).resizable(false).focused(false).focusable(false).visible(false).build().expect("switcher window");
@@ -210,9 +213,14 @@ fn open_settings() {
     let _ = page("settings", "settings.html").title("Casement settings").inner_size(640.0, 800.0).build();
 }
 
+/// When the launcher last hid because it lost focus. Pressing the Windows key can take focus away
+/// before the key-up toggles the launcher, so a toggle just after that counts as closing it.
+static LAUNCHER_BLURRED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
 fn toggle_launcher() {
     let Some(l) = win("launcher") else { return };
     if l.is_visible().unwrap_or(false) { let _ = l.hide(); return; }
+    if now_ms().saturating_sub(LAUNCHER_BLURRED.load(Ordering::SeqCst)) < 600 { return; }
     if let Ok(Some(mon)) = l.primary_monitor() {
         let scale = mon.scale_factor();
         let (pos, size) = (mon.position(), mon.size());

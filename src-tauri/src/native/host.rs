@@ -33,6 +33,9 @@ static APPBAR: Mutex<Option<(u32, i32)>> = Mutex::new(None);
 // Key state, touched only on the hook's thread.
 static WIN_DOWN: AtomicBool = AtomicBool::new(false);
 static WIN_COMBO: AtomicBool = AtomicBool::new(false);
+/// The Windows key went down while the launcher was open, and Windows was not told.
+static WIN_HELD: AtomicBool = AtomicBool::new(false);
+static LAUNCHER: AtomicIsize = AtomicIsize::new(0);
 static ALT_DOWN: AtomicBool = AtomicBool::new(false);
 static ALT_USED: AtomicBool = AtomicBool::new(false);
 static SWITCHING: AtomicBool = AtomicBool::new(false);
@@ -96,6 +99,9 @@ pub fn wait_ready() {
     }
 }
 
+/// The launcher window: while it is open, the Windows key only closes it.
+pub fn set_launcher(h: HWND) { LAUNCHER.store(h.0 as isize, Ordering::SeqCst); }
+
 pub fn configure(launcher: bool, switcher: bool) {
     LAUNCHER_ON.store(launcher, Ordering::SeqCst);
     SWITCHER_ON.store(switcher, Ordering::SeqCst);
@@ -116,9 +122,19 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
 
     if vk == VK_LWIN || vk == VK_RWIN {
         if down {
-            if !WIN_DOWN.swap(true, Ordering::SeqCst) { WIN_COMBO.store(false, Ordering::SeqCst); }
+            if !WIN_DOWN.swap(true, Ordering::SeqCst) {
+                WIN_COMBO.store(false, Ordering::SeqCst);
+                // With the launcher open, Windows never sees this press, so it cannot open Start.
+                let launcher = HWND(LAUNCHER.load(Ordering::SeqCst) as *mut _);
+                WIN_HELD.store(LAUNCHER_ON.load(Ordering::SeqCst) && IsWindowVisible(launcher).as_bool(), Ordering::SeqCst);
+            }
+            if WIN_HELD.load(Ordering::SeqCst) { return LRESULT(1); }
         } else {
             WIN_DOWN.store(false, Ordering::SeqCst);
+            if WIN_HELD.swap(false, Ordering::SeqCst) {
+                emit(HostEvent::Launcher);
+                return LRESULT(1);
+            }
             if LAUNCHER_ON.load(Ordering::SeqCst) && !WIN_COMBO.load(Ordering::SeqCst) {
                 send_keys(&[(VK_NONE, false), (VK_NONE, true), (vk as u16, true)]);
                 emit(HostEvent::Launcher);
@@ -127,7 +143,14 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
         }
         return pass();
     }
-    if WIN_DOWN.load(Ordering::SeqCst) && down { WIN_COMBO.store(true, Ordering::SeqCst); }
+    if WIN_DOWN.load(Ordering::SeqCst) && down {
+        WIN_COMBO.store(true, Ordering::SeqCst);
+        // A shortcut such as Win+E while the launcher is open: tell Windows about the held key now.
+        if WIN_HELD.swap(false, Ordering::SeqCst) {
+            send_keys(&[(VK_LWIN as u16, false), (vk as u16, false)]);
+            return LRESULT(1);
+        }
+    }
 
     if vk == VK_LMENU || vk == VK_RMENU || vk == VK_MENU {
         if down {

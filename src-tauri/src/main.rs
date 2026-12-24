@@ -194,6 +194,7 @@ fn create_windows() {
     place_bar();
 
     let launcher = page("launcher", "launcher.html").inner_size(680.0, 520.0).transparent(true).decorations(false).always_on_top(true).skip_taskbar(true).shadow(false).resizable(false).visible(false).build().expect("launcher window");
+    host::set_launcher(hwnd(&launcher));
     let l = launcher.clone();
     launcher.on_window_event(move |e| if let WindowEvent::Focused(false) = e {
         if l.is_visible().unwrap_or(false) { LAUNCHER_BLURRED.store(now_ms(), Ordering::SeqCst); }

@@ -26,7 +26,14 @@ jobs:
       CASEMENT_GOOGLE_CLIENT_SECRET: ${{ secrets.CASEMENT_GOOGLE_CLIENT_SECRET }}
       CASEMENT_MICROSOFT_CLIENT_ID: ${{ secrets.CASEMENT_MICROSOFT_CLIENT_ID }}
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses SHA-256 object IDs, which actions/checkout cannot fetch yet.
+      - name: Check out
+        shell: bash
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: 22

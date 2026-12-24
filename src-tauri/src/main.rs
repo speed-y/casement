@@ -263,6 +263,11 @@ fn toggle_launcher() {
     LAUNCHER_SHOWN.store(now_ms(), Ordering::SeqCst);
     let _ = l.show();
     util::focus(hwnd(&l));
+    // The web view hooks the keyboard once focused; get back in front of it.
+    std::thread::spawn(|| for wait in [150, 350, 1000] {
+        std::thread::sleep(Duration::from_millis(wait));
+        host::rehook();
+    });
     let _ = app().emit_to("launcher", "launcher", json!({ "open": true }));
 }
 

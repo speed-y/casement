@@ -11,7 +11,7 @@ use std::sync::{Mutex, OnceLock};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
+use windows::Win32::System::Threading::{GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABE_BOTTOM, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -84,10 +84,20 @@ pub fn start(events: Sender<HostEvent>) {
     // answers late, so it must never wait behind the appbar window's talks with Explorer.
     std::thread::spawn(|| unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        HOOK_THREAD.store(GetCurrentThreadId(), Ordering::SeqCst);
         let instance = GetModuleHandleW(None).unwrap_or_default();
-        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), Some(instance.into()), 0).ok();
+        let install = || SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), Some(instance.into()), 0).ok();
+        let mut hook = install();
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() { DispatchMessageW(&msg); }
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            if msg.message == WM_REHOOK {
+                if let Some(h) = hook.take() { let _ = UnhookWindowsHookEx(h); }
+                hook = install();
+                super::util::trace("rehooked");
+            } else {
+                DispatchMessageW(&msg);
+            }
+        }
         if let Some(h) = hook { let _ = UnhookWindowsHookEx(h); }
     });
 }
@@ -98,6 +108,17 @@ pub fn wait_ready() {
         if HOST.load(Ordering::SeqCst) != 0 && CALLBACK_MSG.load(Ordering::SeqCst) != 0 { return; }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+}
+
+static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
+const WM_REHOOK: u32 = WM_APP + 1;
+
+/// Puts Casement's keyboard hook first in line again. Windows asks the newest hook first, and the
+/// launcher's web view installs one when it takes focus that lets keys through without asking
+/// the hooks installed before it, so Casement would never see a Windows key pressed in the launcher.
+pub fn rehook() {
+    let tid = HOOK_THREAD.load(Ordering::SeqCst);
+    if tid != 0 { unsafe { let _ = PostThreadMessageW(tid, WM_REHOOK, WPARAM(0), LPARAM(0)); } }
 }
 
 /// The launcher window: while it is open, the Windows key only closes it.

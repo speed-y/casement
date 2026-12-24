@@ -596,29 +596,9 @@ function render() {
 }
 
 initGlass()
-// WebView2 renders the bar a while before Windows first shows it, so the islands wait, paused at
-// their first frame, until the page is visible and frames arrive at a steady rate.
-root.classList.add('booting')
-// Temporary start-up timing (see trace in main.rs) while the entrance is matched to the first paint.
-const trace = (msg: string) => bridge().invoke('trace', { msg: `${msg} (page ${Math.round(performance.now())} ms, ${document.visibilityState})` })
-trace('script')
-document.addEventListener('visibilitychange', () => trace('visibilitychange'))
-function startIntro() {
-  if (document.visibilityState !== 'visible') return document.addEventListener('visibilitychange', startIntro, { once: true })
-  let last = 0, steady = 0, n = 0
-  const frame = (t: number) => {
-    if (last && t - last > 40) trace(`frame gap ${Math.round(t - last)} ms`)
-    steady = last && t - last < 40 ? steady + 1 : 0
-    last = t
-    if (steady >= 10 && root.classList.contains('booting')) { root.classList.remove('booting'); trace('intro starts') }
-    if (++n < 600) requestAnimationFrame(frame)
-  }
-  requestAnimationFrame(frame)
-}
-startIntro()
 
 bridge().on('state', (next: AppState) => { s = next; render() })
-bridge().invoke<AppState>('getState').then((st) => { trace('first state'); if (st) { s = st; render(); trace(`rendered ${document.querySelectorAll('.island').length} islands`) } })
+bridge().invoke<AppState>('getState').then((st) => { if (st) { s = st; render() } })
 
 // Clocks, timers, lyrics and the song's progress move on their own.
 setInterval(() => {

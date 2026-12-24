@@ -62,7 +62,6 @@ input { font: inherit; color: inherit; }
 .island { transition: box-shadow 0.2s; }
 .island:hover { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.16), 0 10px 30px rgba(0, 0, 0, 0.32); }
 .island.enter { animation: island-in 0.5s cubic-bezier(.2, .9, .3, 1.15) both; }
-#root.booting .island.enter { animation-play-state: paused; }
 .island.upd .num { animation: tick 0.4s cubic-bezier(.2, .8, .3, 1) both; }
 @keyframes island-in { from { opacity: 0; clip-path: inset(0 45% round 13px); } to { opacity: 1; clip-path: inset(0 0 round 13px); } }
 @keyframes tick { from { opacity: 0.2; transform: translateY(45%); } to { opacity: 1; transform: none; } }

@@ -91,7 +91,7 @@ pub fn end_switcher() {
 unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code < 0 { return CallNextHookEx(None, code, wparam, lparam); }
     let k = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
-    if k.flags.0 & LLKHF_INJECTED.0 != 0 { return CallNextHookEx(None, code, wparam, lparam); }
+    if k.flags.0 & LLKHF_INJECTED.0 != 0 && k.dwExtraInfo == super::util::OWN_INPUT { return CallNextHookEx(None, code, wparam, lparam); }
     let msg = wparam.0 as u32;
     let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
     let vk = k.vkCode;

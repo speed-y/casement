@@ -67,12 +67,16 @@ pub fn show_inactive(h: HWND, no_activate_style: bool) {
     }
 }
 
+/// Marks key presses Casement sends itself, so its own hook can tell them apart from real ones
+/// and from keys sent by other tools such as AutoHotkey or remote desktop.
+pub const OWN_INPUT: usize = 0xCA5E_0001;
+
 pub fn send_keys(keys: &[(u16, bool)]) {
     let inputs: Vec<INPUT> = keys
         .iter()
         .map(|(vk, up)| INPUT {
             r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(*vk), wScan: 0, dwFlags: if *up { KEYEVENTF_KEYUP } else { Default::default() }, time: 0, dwExtraInfo: 0 } },
+            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(*vk), wScan: 0, dwFlags: if *up { KEYEVENTF_KEYUP } else { Default::default() }, time: 0, dwExtraInfo: OWN_INPUT } },
         })
         .collect();
     unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };

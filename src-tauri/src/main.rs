@@ -604,7 +604,10 @@ fn main() {
     }));
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|_, _, _| toggle_launcher()))
+        .plugin(tauri_plugin_single_instance::init(|_, argv, _| {
+            // `casement.exe --quit` asks the running Casement to quit and put the taskbar back.
+            if argv.iter().any(|a| a == "--quit") { shutdown(); app().exit(0); } else { toggle_launcher(); }
+        }))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .invoke_handler(tauri::generate_handler![call])
         .setup(|a| {

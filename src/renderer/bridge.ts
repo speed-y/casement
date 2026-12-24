@@ -1,6 +1,6 @@
 import type { AppState } from '../shared/types'
 
-export type Channel = 'state' | 'switcher' | 'thumbs' | 'launcher' | 'pointer-out' | 'filedrop' | 'wallpaper'
+export type Channel = 'state' | 'switcher' | 'thumbs' | 'launcher' | 'pointer' | 'pointer-out' | 'filedrop' | 'wallpaper'
 
 export interface Bridge {
   invoke<T = unknown>(cmd: string, args?: unknown): Promise<T>

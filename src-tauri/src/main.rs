@@ -490,6 +490,7 @@ fn start_hit_testing() {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
     let mut inside = false;
+    let mut last = (f64::NAN, f64::NAN);
     every(Duration::from_millis(33), move || {
         let Some(bar) = win("bar") else { return };
         if BAR_HIDDEN.load(Ordering::SeqCst) { return; }
@@ -503,6 +504,8 @@ fn start_hit_testing() {
             let _ = bar.set_ignore_cursor_events(!now);
             if !now { let _ = app().emit_to("bar", "pointer-out", ()); }
         }
+        if now && (x, y) != last { let _ = app().emit_to("bar", "pointer", json!({ "x": x, "y": y })); }
+        last = (x, y);
     });
 }
 

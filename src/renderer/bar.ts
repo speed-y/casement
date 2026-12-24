@@ -458,7 +458,8 @@ function renderPanel() {
 
 function quickPopover(): HTMLElement {
   const vol = h('input', { type: 'range', min: '0', max: '100', value: String(Math.round(s.volume.level * 100)) })
-  vol.addEventListener('input', () => bridge().invoke('volume', { level: Number(vol.value) / 100 }))
+  const level = h('span', { class: 'num dim' }, vol.value)
+  vol.addEventListener('input', () => { level.textContent = vol.value; bridge().invoke('volume', { level: Number(vol.value) / 100 }) })
   vol.addEventListener('pointerdown', () => { sliding = true })
   // The drag can end anywhere, even outside the bar.
   window.addEventListener('pointerup', () => { sliding = false }, { once: true, capture: true })
@@ -467,7 +468,7 @@ function quickPopover(): HTMLElement {
   return h('div', {},
     h('div', { class: 'slider' },
       h('button', { html: icon(s.volume.muted ? 'mute' : 'volume', 16), title: 'Mute', onclick: () => bridge().invoke('volume', { muted: !s.volume.muted }) }), vol,
-      h('span', { class: 'num dim' }, `${Math.round(s.volume.level * 100)}`)),
+      level),
     h('div', { class: 'tiles' },
       tile('wifi', 'Wi-Fi', uri('ms-settings:network-wifi')),
       tile('bluetooth', 'Bluetooth', uri('ms-settings:bluetooth')),
@@ -614,18 +615,31 @@ function setPop(kind: string | null, anchor: HTMLElement | null) {
 }
 
 let lastX = -1, lastY = -1
+// Whether a point is within an open panel or the gap between it and the bar.
+function within(el: HTMLElement, x: number, y: number): boolean {
+  if (!el.classList.contains('open')) return false
+  const r = el.getBoundingClientRect()
+  const bottom = root.classList.contains('bottom')
+  return x >= r.left && x <= r.right && (bottom ? y >= r.top : y <= r.bottom)
+}
+
+// Decides what is hovered from coordinates, so a pointer resting in the gap below the bar, or on an
+// island that was just rebuilt, still counts.
 function track(x: number, y: number) {
   lastX = x
   lastY = y
   const el = document.elementFromPoint(x, y) as HTMLElement | null
-  setPanel(!!el?.closest('#pill, #panel'))
+  setPanel(!!el?.closest('#pill, #panel') || within(panel, x, y))
   const anchor = el?.closest<HTMLElement>('[data-pop]')
   if (anchor) setPop(anchor.dataset.pop!, anchor)
-  else if (!el?.closest('#popover')) setPop(null, null)
+  else if (el?.closest('#popover') || within(popover, x, y)) clearTimeout(popTimer)
+  else setPop(null, null)
 }
 
 document.addEventListener('mousemove', (e) => track(e.clientX, e.clientY))
-document.addEventListener('mouseleave', () => track(-1, -1))
+// Rust watches the cursor itself: the page gets no mouse events until the pointer moves again after
+// the bar stops letting clicks through, so Rust reports where it is and when it leaves.
+bridge().on('pointer', (p: { x: number; y: number }) => track(p.x, p.y))
 bridge().on('pointer-out', () => track(-1, -1))
 
 // Files dropped on the pill or its panel go to the stash.

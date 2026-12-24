@@ -19,6 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Debug, Clone)]
 pub enum HostEvent {
     Launcher,
+    LauncherClose,
     Switcher { kind: &'static str, delta: i32, key: Option<String> },
     Fullscreen(bool),
 }
@@ -126,15 +127,16 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
                 WIN_COMBO.store(false, Ordering::SeqCst);
                 // With the launcher open, Windows never sees this press, so it cannot open Start.
                 let launcher = HWND(LAUNCHER.load(Ordering::SeqCst) as *mut _);
-                WIN_HELD.store(LAUNCHER_ON.load(Ordering::SeqCst) && IsWindowVisible(launcher).as_bool(), Ordering::SeqCst);
+                let held = LAUNCHER_ON.load(Ordering::SeqCst) && IsWindowVisible(launcher).as_bool();
+                WIN_HELD.store(held, Ordering::SeqCst);
+                // A lone Windows key opens Start whenever the launcher has focus, even with the key
+                // hidden from Windows, so the launcher closes (handing focus back) on the way down.
+                if held { emit(HostEvent::LauncherClose); }
             }
             if WIN_HELD.load(Ordering::SeqCst) { return LRESULT(1); }
         } else {
             WIN_DOWN.store(false, Ordering::SeqCst);
-            if WIN_HELD.swap(false, Ordering::SeqCst) {
-                emit(HostEvent::Launcher);
-                return LRESULT(1);
-            }
+            if WIN_HELD.swap(false, Ordering::SeqCst) { return LRESULT(1); }
             if LAUNCHER_ON.load(Ordering::SeqCst) && !WIN_COMBO.load(Ordering::SeqCst) {
                 send_keys(&[(VK_NONE, false), (VK_NONE, true), (vk as u16, true)]);
                 emit(HostEvent::Launcher);

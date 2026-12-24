@@ -197,6 +197,9 @@ fn create_windows() {
     host::set_launcher(hwnd(&launcher));
     let l = launcher.clone();
     launcher.on_window_event(move |e| if let WindowEvent::Focused(false) = e {
+        // Focus can flicker away while the launcher is still being brought forward (for example when
+        // a second casement.exe exits); take it back instead of closing.
+        if now_ms() - LAUNCHER_SHOWN.load(Ordering::SeqCst) < 400 { util::focus(hwnd(&l)); return; }
         if l.is_visible().unwrap_or(false) { LAUNCHER_BLURRED.store(now_ms(), Ordering::SeqCst); }
         let _ = l.hide();
     });
@@ -217,6 +220,7 @@ fn open_settings() {
 /// When the launcher last hid because it lost focus. Pressing the Windows key can take focus away
 /// before the key-up toggles the launcher, so a toggle just after that counts as closing it.
 static LAUNCHER_BLURRED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+static LAUNCHER_SHOWN: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
 /// The window that was in front when the launcher opened.
 static BEFORE_LAUNCHER: Mutex<String> = Mutex::new(String::new());
@@ -225,6 +229,7 @@ static BEFORE_LAUNCHER: Mutex<String> = Mutex::new(String::new());
 /// in line, which can be the Start menu's, and activating that opens Start.
 fn hide_launcher() {
     let Some(l) = win("launcher") else { return };
+    LAUNCHER_SHOWN.store(0, Ordering::SeqCst);
     if util::foreground_is_own().is_some() { util::focus(util::hwnd_from(&BEFORE_LAUNCHER.lock().unwrap())); }
     let _ = l.hide();
 }
@@ -240,6 +245,7 @@ fn toggle_launcher() {
         let _ = l.set_position(PhysicalPosition::new(pos.x + (size.width as i32 - w) / 2, pos.y + (size.height as f64 * 0.16) as i32));
     }
     if util::foreground_is_own().is_none() { *BEFORE_LAUNCHER.lock().unwrap() = util::foreground(); }
+    LAUNCHER_SHOWN.store(now_ms(), Ordering::SeqCst);
     let _ = l.show();
     util::focus(hwnd(&l));
     let _ = app().emit_to("launcher", "launcher", json!({ "open": true }));
@@ -271,6 +277,7 @@ fn close_switcher(target: Option<&str>) {
 fn on_host_event(e: HostEvent) {
     match e {
         HostEvent::Launcher => toggle_launcher(),
+        HostEvent::LauncherClose => hide_launcher(),
         HostEvent::Switcher { kind: "open", delta, .. } => open_switcher(delta),
         HostEvent::Switcher { kind, delta, key } => {
             if SWITCHER_OPEN.load(Ordering::SeqCst) { let _ = app().emit_to("switcher", "switcher", json!({ "type": kind, "delta": delta, "key": key })); }

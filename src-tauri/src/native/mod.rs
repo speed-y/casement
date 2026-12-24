@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod desktop;
 pub mod extra;
 pub mod host;

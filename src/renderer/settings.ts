@@ -73,7 +73,7 @@ function widgetRow(wd: Widget) {
 }
 
 function widgetLibrary() {
-  const cats: Category[] = ['Bar', 'System', 'Time', 'Weather', 'Money', 'Developer', 'News', 'Productivity', 'Services', 'Custom']
+  const cats: Category[] = ['Bar', 'System', 'Time', 'Weather', 'Money', 'Developer', 'News', 'Productivity', 'Services', 'AI', 'Custom']
   return cats.map((c) => h('div', {},
     h('h3', {}, c),
     h('div', { class: 'group' }, ...WIDGETS.filter((wd) => wd.category === c).map(widgetRow))))

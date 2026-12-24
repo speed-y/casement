@@ -154,6 +154,7 @@ function ctx(id: string): Ctx {
     get: async (url, headers) => JSON.parse(await getText(url, headers)),
     ping: (host) => bridge().invoke<number | null>('ping', { host }),
     act: (what, args) => { bridge().invoke('winAction', { what, ...args }) },
+    call: (cmd, args) => bridge().invoke(cmd, args),
   }
 }
 

@@ -12,7 +12,7 @@ mod services;
 
 use casement_core::palette;
 use native::host::{self, HostEvent};
-use native::{desktop, extra, media, quick, shell, system, util};
+use native::{ai, desktop, extra, media, quick, shell, system, util};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -740,6 +740,11 @@ fn call(cmd: String, args: Value) -> Result<Value, String> {
                 _ => {}
             }
             ok
+        }
+        // Plan usage that Claude Code and Codex log on this PC; reading the logs can take a moment.
+        "aiUsage" => {
+            let tool = s(a, "tool");
+            Ok(std::thread::spawn(move || if tool == "codex" { ai::codex() } else { ai::claude_code() }).join().unwrap_or(Value::Null))
         }
         "noticesClear" => { with_state(|st| st.notices.clear()); ok }
         "dismiss" => { with_state(|st| { st.code = Value::Null; st.notice = Value::Null; }); ok }

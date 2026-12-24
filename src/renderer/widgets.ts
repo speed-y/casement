@@ -4,7 +4,7 @@
 // {secret:<widget>.<option>}, so it never reaches the page.
 import type { AppState } from '../shared/types'
 
-export type Category = 'Bar' | 'System' | 'Time' | 'Weather' | 'Money' | 'Developer' | 'News' | 'Productivity' | 'Services' | 'Custom'
+export type Category = 'Bar' | 'System' | 'Time' | 'Weather' | 'Money' | 'Developer' | 'News' | 'Productivity' | 'Services' | 'AI' | 'Custom'
 
 export interface Option { key: string; label: string; placeholder?: string; secret?: boolean }
 export interface View { icon: string; text: string; sub?: string; meter?: number }
@@ -19,6 +19,8 @@ export interface Ctx {
   ping(host: string): Promise<number | null>
   /** Runs one of Casement's Windows actions (see winAction in main.rs). */
   act(what: string, args?: Record<string, unknown>): void
+  /** Calls one of Casement's commands and returns its answer. */
+  call<T = any>(cmd: string, args?: Record<string, unknown>): Promise<T>
 }
 
 export interface Widget {
@@ -141,6 +143,47 @@ const custom = (n: number): Widget => w({
   },
   view: (c, d) => ({ icon: 'bolt', text: d == null ? 'Set up' : typeof d === 'number' ? compact(d) : String(d).slice(0, 28), sub: c.cfg.label }),
 })
+
+// AI usage. Claude Code and Codex log plan usage on this PC, so those two need no key; the
+// spend widgets read the providers' billing APIs with an admin key, which stays encrypted here.
+const until = (t: number | null | undefined) => { if (!t) return ''; const m = Math.max(0, Math.round((t - Date.now()) / 60000)); return m >= 1440 ? `${Math.round(m / 1440)} d` : m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min` }
+const limitName = (mins: number | null) => (!mins ? 'Limit' : mins >= 10080 ? 'Weekly' : mins >= 1440 ? `${Math.round(mins / 1440)}-day` : `${Math.round(mins / 60)}-hour`)
+const monthStart = () => { const d = startOfDay(); d.setDate(1); return d }
+const daysThisMonth = () => new Date().getDate()
+
+const aiWidgets: Widget[] = [
+  w({ id: 'claudecode', name: 'Claude Code session', category: 'AI', every: 60,
+    about: 'Tokens Claude Code has used in the current five-hour window, and when it resets. Read from Claude Code\'s own logs on this PC; no key needed.',
+    load: (c) => c.call('aiUsage', { tool: 'claude' }),
+    view: (_, d) => (!d ? { icon: 'sparkle', text: 'No Claude Code' } : d.resetsAt ? { icon: 'sparkle', text: compact(d.block), sub: until(d.resetsAt) } : { icon: 'sparkle', text: 'Idle', sub: `${compact(d.today)} today` }),
+    detail: (_, d) => (!d ? [{ left: 'Claude Code has not run on this PC' }] : [
+      { left: 'This window', right: d.resetsAt ? `${compact(d.block)} tokens` : 'No session' },
+      { left: 'Resets in', right: d.resetsAt ? until(d.resetsAt) : '—' },
+      { left: 'Today', right: `${compact(d.today)} tokens` },
+    ]) }),
+  w({ id: 'codex', name: 'Codex usage', category: 'AI', every: 60,
+    about: 'How much of your ChatGPT plan\'s Codex limits you have used, as Codex last logged it on this PC; no key needed.',
+    load: (c) => c.call('aiUsage', { tool: 'codex' }),
+    view: (_, d) => { const p = d?.primary; return p ? { icon: 'sparkle', text: `${Math.round(p.percent)}%`, sub: until(p.resetsAt), meter: p.percent / 100 } : { icon: 'sparkle', text: 'No Codex' } },
+    detail: (_, d) => (!d ? [{ left: 'Codex has not run on this PC' }] : [d.primary, d.secondary].filter(Boolean).map((l: any) => ({ left: limitName(l.minutes), right: `${Math.round(l.percent)}% · resets ${until(l.resetsAt)}` }))) }),
+  w({ id: 'openaispend', name: 'OpenAI API spend', category: 'AI', every: 900,
+    about: 'What your OpenAI organisation has spent on the API this month. Needs an admin key (platform.openai.com → Settings → Admin keys).',
+    options: [{ key: 'key', label: 'Admin key', secret: true }],
+    load: (c) => c.cfg.key ? c.get(`https://api.openai.com/v1/organization/costs?start_time=${Math.floor(monthStart().getTime() / 1000)}&bucket_width=1d&limit=31`, { Authorization: `Bearer {secret:${c.id}.key}` }) : null,
+    view: (_, d) => { if (!d?.data) return { icon: 'sparkle', text: 'Add key' }; const days = d.data.map((b: any) => (b.results ?? []).reduce((a: number, r: any) => a + Number(r.amount?.value ?? 0), 0)); return { icon: 'sparkle', text: money(days.reduce((a: number, v: number) => a + v, 0)), sub: `today ${money(days.at(-1) ?? 0)}` } } }),
+  w({ id: 'anthropicspend', name: 'Claude API spend', category: 'AI', every: 900,
+    about: 'What your Anthropic organisation has spent on the API this month. Needs an admin key (console.anthropic.com → Settings → Admin keys).',
+    options: [{ key: 'key', label: 'Admin key', secret: true }],
+    load: (c) => c.cfg.key ? c.get(`https://api.anthropic.com/v1/organizations/cost_report?starting_at=${monthStart().toISOString()}&bucket_width=1d&limit=31`, { 'x-api-key': `{secret:${c.id}.key}`, 'anthropic-version': '2023-06-01' }) : null,
+    // Amounts come in cents, as decimal strings.
+    view: (_, d) => { if (!d?.data) return { icon: 'sparkle', text: 'Add key' }; const days = d.data.map((b: any) => (b.results ?? []).reduce((a: number, r: any) => a + Number(r.amount ?? 0) / 100, 0)); return { icon: 'sparkle', text: money(days.reduce((a: number, v: number) => a + v, 0)), sub: `${daysThisMonth()} days` } } }),
+  w({ id: 'grokcredits', name: 'Grok API credits', category: 'AI', every: 900,
+    about: 'Prepaid credit left on your xAI team. Needs a management key and your team ID (console.x.ai → Settings).',
+    options: [{ key: 'team', label: 'Team ID', placeholder: 'from console.x.ai' }, { key: 'key', label: 'Management key', secret: true }],
+    load: (c) => c.cfg.key && c.cfg.team ? c.get(`https://management-api.x.ai/v1/billing/teams/${encodeURIComponent(c.cfg.team)}/prepaid/balance`, { Authorization: `Bearer {secret:${c.id}.key}` }) : null,
+    // xAI counts credit bought as negative cents.
+    view: (_, d) => (d?.total ? { icon: 'sparkle', text: money(Math.abs(Number(d.total.val ?? 0)) / 100), sub: 'credit' } : { icon: 'sparkle', text: 'Add key' }) }),
+]
 
 const gh = (c: Ctx) => (c.cfg.token ? { Authorization: `Bearer {secret:${c.id}.token}` } : undefined)
 
@@ -364,6 +407,8 @@ export const WIDGETS: Widget[] = [
     options: [{ key: 'channel', label: 'Channel ID', placeholder: 'UC…' }, { key: 'key', label: 'API key', secret: true }],
     load: (c) => c.get(`https://www.googleapis.com/youtube/v3/channels?part=statistics&id=${c.cfg.channel}&key={secret:${c.id}.key}`),
     view: (_, d) => { const st = d?.items?.[0]?.statistics; return st ? { icon: 'play', text: compact(+st.subscriberCount), sub: 'subscribers' } : { icon: 'play', text: 'Set up' } } }),
+
+  ...aiWidgets,
 
   // Custom
   custom(1), custom(2), custom(3),

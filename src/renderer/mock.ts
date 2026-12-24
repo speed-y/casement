@@ -52,6 +52,9 @@ if (!(window as { casement?: unknown }).casement) {
     httpGet: ({ url }) => url.includes('/users/') && url.includes('/events')
       ? { status: 200, body: JSON.stringify(Array.from({ length: 13 }, (_, i) => ({ type: i % 3 ? 'PushEvent' : 'PullRequestEvent', repo: { name: 'sample/casement' }, created_at: new Date().toISOString() }))) }
       : { status: 0, body: '' },
+    aiUsage: ({ tool }) => tool === 'codex'
+      ? { primary: { percent: 38, minutes: 300, resetsAt: Date.now() + 132 * 60000 }, secondary: { percent: 61, minutes: 10080, resetsAt: Date.now() + 3 * 864e5 } }
+      : { today: 2_481_000, block: 812_400, resetsAt: Date.now() + 97 * 60000 },
     timerStart: ({ seconds, label }) => { state.timer = { label, duration: seconds, endsAt: Date.now() + seconds * 1000 }; emit('state', state) },
     volume: ({ level, muted }) => { state.volume = { level: level ?? state.volume.level, muted: muted ?? state.volume.muted }; emit('state', state) },
     quickToggle: ({ what }) => { state.quick = { ...state.quick, [what]: !state.quick[what as 'wifi'] }; emit('state', state) },

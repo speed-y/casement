@@ -189,7 +189,10 @@ fn create_windows() {
         let y = if setting("position") == "bottom" { (pos.y as f64 + size.height as f64) / scale - h } else { pos.y as f64 / scale };
         builder = builder.position(pos.x as f64 / scale, y).inner_size(size.width as f64 / scale, h);
     }
+    builder = builder.on_page_load(|_, p| trace(&format!("bar page {:?}", p.event())));
+    trace("bar build");
     let bar = builder.build().expect("bar window");
+    trace("bar built");
     let _ = bar.set_ignore_cursor_events(true);
     place_bar();
 
@@ -604,6 +607,7 @@ fn call(cmd: String, args: Value) -> Result<Value, String> {
             ok
         }
         "quit" => { shutdown(); app().exit(0); ok }
+        "trace" => { trace(&s(a, "msg")); ok }
         _ => Err(format!("unknown command {cmd}")),
     }
 }
@@ -645,7 +649,19 @@ fn run_smoke() {
     });
 }
 
+/// Start-up timing, written to %TEMP%\\casement-trace.log only when CASEMENT_TRACE is set.
+fn trace(msg: &str) {
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    let ms = START.get_or_init(std::time::Instant::now).elapsed().as_millis();
+    if std::env::var_os("CASEMENT_TRACE").is_none() { return; }
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("casement-trace.log")) {
+        let _ = writeln!(f, "{ms:>6} {msg}");
+    }
+}
+
 fn main() {
+    trace("main");
     std::panic::set_hook(Box::new(|info| {
         shutdown();
         eprintln!("{info}");

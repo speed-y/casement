@@ -64,7 +64,8 @@ function patch(container: HTMLElement, nodes: HTMLElement[]) {
       old.replaceWith(n)
     } else {
       n.classList.add('enter')
-      n.style.animationDelay = `${i * 45}ms`
+      // WebView2 shows the bar a moment after its first frames, so the opening entrance waits for that.
+      n.style.animationDelay = `${(performance.now() < 5000 ? 700 : 0) + i * 45}ms`
       container.append(n)
     }
   })
@@ -82,6 +83,7 @@ function tickLive() {
     if (kind === 'progress' && m) el.style.width = `${m.duration ? (pos / m.duration) * 100 : 0}%`
     else if (kind === 'pos') el.textContent = fmtClock(pos)
     else if (kind === 'lyric') el.textContent = s.settings.lyrics && s.lyrics.length ? lineAt(s.lyrics, pos + 0.3) : ''
+    else if (kind === 'clock') el.textContent = fmtTime(now(), h24())
     else if (kind === 'timer' && s.timer) el.textContent = fmtClock((s.timer.endsAt - now()) / 1000)
   }
 }
@@ -282,7 +284,8 @@ pill.addEventListener('click', () => {
 const addInput = h('input', { class: 'add', placeholder: 'Add to today: Dentist 3pm, or a thing to do' })
 // The bar window cannot take focus (so clicking it leaves your app in front), except while typing here.
 addInput.addEventListener('mousedown', () => { bridge().invoke('barKeyboard', { on: true }).then(() => addInput.focus()) })
-addInput.addEventListener('blur', () => bridge().invoke('barKeyboard', { on: false }))
+// Once typing ends, the panel closes if the pointer has already left it.
+addInput.addEventListener('blur', () => { bridge().invoke('barKeyboard', { on: false }); track(lastX, lastY) })
 addInput.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || !addInput.value.trim()) return
   const text = addInput.value.trim()
@@ -334,6 +337,20 @@ function timerCard(): HTMLElement {
       h('button', { class: 'chip', onclick: () => bridge().invoke('timerStart', { seconds: m * 60, label: m === 25 ? 'Focus' : 'Timer' }) }, `${m} min`))))
   }
   return card
+}
+
+// The top of the panel: a greeting, the time, and what is next today.
+function greetingCard(): HTMLElement {
+  const t = now()
+  const hour = new Date(t).getHours()
+  const part = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
+  const endOfDay = new Date(t).setHours(24, 0, 0, 0)
+  const next = s.events.find((e) => !e.allDay && e.start > t && e.start < endOfDay)
+  const mins = next ? Math.round((next.start - t) / 60000) : 0
+  return h('div', { class: 'greeting' },
+    h('div', {}, h('div', { class: 'hello' }, part), h('div', { class: 'next dim' },
+      next ? `${next.title} ${mins < 60 ? `in ${mins} min` : `at ${fmtTime(next.start, h24())}`}` : 'Nothing else today')),
+    h('div', { class: 'clock num', 'data-live': 'clock' }, fmtTime(t, h24())))
 }
 
 function calendarCard(): HTMLElement {
@@ -395,7 +412,7 @@ panel.append(stack)
 function renderPanel() {
   if (!panel.classList.contains('open')) return
   const keepFocus = document.activeElement === addInput
-  const cards = [playerCard(), h('div', { class: 'row2' }, weatherCard(), timerCard()), calendarCard(), todosCard(), stashCard()]
+  const cards = [greetingCard(), playerCard(), h('div', { class: 'row2' }, weatherCard(), timerCard()), calendarCard(), todosCard(), stashCard()]
   patch(stack, cards.filter((c): c is HTMLElement => !!c))
   if (keepFocus) addInput.focus()
   tickLive()
@@ -503,7 +520,11 @@ function setPanel(open: boolean) {
   clearTimeout(panelTimer)
   panelTimer = window.setTimeout(() => {
     if (open === panel.classList.contains('open')) return
-    if (!open && panel.contains(document.activeElement) && document.hasFocus()) return
+    // Half-typed text keeps the panel open; an empty field lets it close (and hands focus back).
+    if (!open && document.activeElement === addInput) {
+      if (addInput.value.trim() && document.hasFocus()) return
+      addInput.blur()
+    }
     if (open) panel.style.setProperty('--from-x', `${Math.max(0, (440 - pill.offsetWidth) / 2)}px`)
     panel.classList.toggle('open', open)
     if (open) { setPop(null, null); renderPanel() }
@@ -534,7 +555,10 @@ function setPop(kind: string | null, anchor: HTMLElement | null) {
   else popTimer = window.setTimeout(apply, 260)
 }
 
+let lastX = -1, lastY = -1
 function track(x: number, y: number) {
+  lastX = x
+  lastY = y
   const el = document.elementFromPoint(x, y) as HTMLElement | null
   setPanel(!!el?.closest('#pill, #panel'))
   const anchor = el?.closest<HTMLElement>('[data-pop]')

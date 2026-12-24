@@ -55,6 +55,19 @@ pub fn focus(h: HWND) {
     }
 }
 
+/// The window in front, as the string handle the rest of Casement uses.
+pub fn foreground() -> String { hwnd_str(unsafe { GetForegroundWindow() }) }
+
+/// Whether Casement owns the window in front, and whether that window is hidden.
+pub fn foreground_is_own() -> Option<bool> {
+    unsafe {
+        let fg = GetForegroundWindow();
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        (pid == std::process::id()).then(|| !IsWindowVisible(fg).as_bool())
+    }
+}
+
 /// Marks key presses Casement sends itself, so its own hook can tell them apart from real ones
 /// and from keys sent by other tools such as AutoHotkey or remote desktop.
 pub const OWN_INPUT: usize = 0xCA5E_0001;

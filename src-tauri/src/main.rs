@@ -24,8 +24,8 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Webview
 use tauri_plugin_autostart::ManagerExt;
 use windows::Win32::Foundation::HWND;
 
-const BAR_HEIGHT: f64 = 44.0;
-const PANEL_ROOM: f64 = 520.0;
+const BAR_HEIGHT: f64 = 36.0;
+const PANEL_ROOM: f64 = 560.0;
 
 const DEFAULT_SETTINGS: &str = r#"{
   "position": "top", "hideTaskbar": true, "launchAtLogin": false, "city": "", "units": "celsius", "clock24h": true,
@@ -493,8 +493,12 @@ fn call(cmd: String, args: Value) -> Result<Value, String> {
         "barKeyboard" => {
             if let Some(bar) = win("bar") {
                 let on = a["on"].as_bool().unwrap_or(false);
+                // Hand focus back to the app that had it once typing ends, so the bar never keeps it.
+                static BEFORE: Mutex<String> = Mutex::new(String::new());
+                if on { *BEFORE.lock().unwrap() = util::foreground(); }
                 let _ = bar.set_focusable(on);
                 if on { let _ = bar.set_focus(); }
+                else if util::foreground_is_own().is_some() { util::focus(util::hwnd_from(&BEFORE.lock().unwrap())); }
             }
             ok
         }
@@ -694,7 +698,14 @@ fn main() {
             std::thread::spawn(move || for e in rx { on_host_event(e) });
             host::wait_ready();
 
+            // WebView2 hands focus to a hidden Casement window while the pages load; give it back
+            // to whatever was in front, so keys typed right after start still reach it.
+            let before = util::foreground();
             create_windows();
+            std::thread::spawn(move || for _ in 0..40 {
+                std::thread::sleep(Duration::from_millis(150));
+                if util::foreground_is_own() == Some(true) { util::focus(util::hwnd_from(&before)); }
+            });
             start_background();
             refresh_events();
             std::thread::spawn(refresh_weather);

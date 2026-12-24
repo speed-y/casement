@@ -29,6 +29,11 @@ if (!(window as { casement?: unknown }).casement) {
     palette: { base: '#1b120d', accent: '#f0703b', text: '#f6f4f0' },
     toast: null,
     code: pill === 'code' ? { value: '482913', app: 'Messages', at: t } : null,
+    notices: [
+      { app: 'Chat', title: 'Sam', body: 'Dinner at 7? Bring the good bread', at: t - 4 * 60000 },
+      { app: 'Mail', title: 'Invoice #2041 paid', body: 'Thanks, the payment for December has gone through.', at: t - 38 * 60000 },
+      { app: 'Calendar', title: 'Design review', body: 'Starts at 14:00 in Room 3', at: t - 2 * 3600000 },
+    ],
     notice: pill === 'notice' ? { app: 'Chat', title: 'Sam', body: 'Dinner at 7? Bring the good bread', at: t } : null,
     accounts: { google: true, microsoft: false, notifications: true },
     secrets: ['stripe.key'],

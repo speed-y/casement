@@ -316,27 +316,57 @@ function playerCard(): HTMLElement | null {
   return card
 }
 
-function weatherCard(): HTMLElement {
-  const w = s.weather
-  if (!w) return h('div', { class: 'card' }, h('h4', { html: `${icon('cloudsun', 12)} Weather` }), h('button', { class: 'chip', onclick: () => bridge().invoke('openSettings') }, 'Set your town'))
-  const sky = w.isDay === 0 ? 'night' : weatherIcon(w.code)
-  return h('div', { class: `card sky sky-${sky}` },
-    h('h4', { html: `${icon(weatherIcon(w.code), 12)} ${w.place}` }),
-    h('div', { class: 'weather-now' }, h('span', { class: 'big num' }, `${w.temperature}°`), h('span', { html: icon(weatherIcon(w.code), 30) })),
-    h('div', { class: 'dim', style: { marginTop: '6px', fontSize: '12px' } }, `${weatherWord(w.code)} · ${w.high}° / ${w.low}°`))
-}
+const focusing = () => !!s.timer && !s.timer.finishedAt && s.timer.label === 'Focus'
 
 function timerCard(): HTMLElement {
   const t = s.timer
   const card = h('div', { class: 'card' }, h('h4', { html: `${icon('timer', 12)} Timer` }))
-  if (t && !t.finishedAt) {
+  if (focusing()) card.append(h('div', { class: 'drop-hint' }, 'Free again when your focus session ends.'))
+  else if (t && !t.finishedAt) {
     card.append(
       h('div', { class: 'timer-ring' }, h('span', { html: ring(Math.max(0, 1 - (t.endsAt - now()) / 1000 / t.duration), 46) }), h('div', { class: 'big num', 'data-live': 'timer' })),
       h('div', { class: 'chips', style: { marginTop: '8px' } }, h('button', { class: 'chip', onclick: () => bridge().invoke('timerCancel') }, 'Cancel')))
   } else {
     card.append(h('div', { class: 'chips' }, ...[1, 5, 10, 25].map((m) =>
-      h('button', { class: 'chip', onclick: () => bridge().invoke('timerStart', { seconds: m * 60, label: m === 25 ? 'Focus' : 'Timer' }) }, `${m} min`))))
+      h('button', { class: 'chip', onclick: () => bridge().invoke('timerStart', { seconds: m * 60, label: 'Timer' }) }, `${m} min`))))
   }
+  return card
+}
+
+// A focus session: a countdown that holds notifications back from the pill until it ends.
+function focusCard(): HTMLElement {
+  const t = s.timer
+  const card = h('div', { class: 'card focus-card' }, h('h4', { html: `${icon('eye', 12)} Focus` }))
+  if (focusing()) {
+    card.classList.add('on')
+    card.append(
+      h('div', { class: 'timer-ring' }, h('span', { html: ring(Math.max(0, 1 - (t!.endsAt - now()) / 1000 / t!.duration), 46) }), h('div', { class: 'big num', 'data-live': 'timer' })),
+      h('div', { class: 'chips', style: { marginTop: '8px' } },
+        h('span', { class: 'dim', style: { fontSize: '11.5px' } }, 'Notifications held'),
+        h('button', { class: 'chip', onclick: () => bridge().invoke('timerCancel') }, 'End')))
+  } else {
+    card.append(
+      h('div', { class: 'drop-hint', style: { marginBottom: '8px' } }, 'Quiet the pill and count down.'),
+      h('div', { class: 'chips' }, ...[25, 50].map((m) =>
+        h('button', { class: 'chip', onclick: () => bridge().invoke('timerStart', { seconds: m * 60, label: 'Focus' }) }, `${m} min`))))
+  }
+  return card
+}
+
+function ago(at: number): string {
+  const m = Math.round((now() - at) / 60000)
+  return m < 1 ? 'now' : m < 60 ? `${m} min` : `${Math.round(m / 60)} h`
+}
+
+function notificationsCard(): HTMLElement {
+  const card = h('div', { class: 'card' }, h('h4', { html: `${icon('bell', 12)} Notifications` },
+    s.notices.length ? h('button', { class: 'clear', onclick: () => bridge().invoke('noticesClear') }, 'Clear') : ''))
+  if (!s.accounts.notifications) card.append(h('div', { class: 'drop-hint' }, 'Windows does not let Casement read notifications on this PC.'))
+  else if (!s.notices.length) card.append(h('div', { class: 'drop-hint' }, 'Nothing new.'))
+  else card.append(...s.notices.slice(0, 4).map((n) => h('div', { class: 'note' },
+    h('div', { class: 'note-top' }, h('b', {}, n.app), h('span', { class: 'dim num' }, ago(n.at))),
+    h('div', { class: 'note-title' }, n.title),
+    n.body ? h('div', { class: 'note-body dim' }, n.body) : '')))
   return card
 }
 
@@ -413,7 +443,7 @@ panel.append(stack)
 function renderPanel() {
   if (!panel.classList.contains('open')) return
   const keepFocus = document.activeElement === addInput
-  const cards = [greetingCard(), playerCard(), h('div', { class: 'row2' }, weatherCard(), timerCard()), calendarCard(), todosCard(), stashCard()]
+  const cards = [greetingCard(), playerCard(), h('div', { class: 'row2' }, timerCard(), focusCard()), stashCard(), todosCard(), notificationsCard(), calendarCard()]
   patch(stack, cards.filter((c): c is HTMLElement => !!c))
   if (keepFocus) addInput.focus()
   tickLive()

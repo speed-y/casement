@@ -54,6 +54,8 @@ struct AppState {
     toast: Value,
     code: Value,
     notice: Value,
+    /// The latest notifications, newest first, for the panel.
+    notices: Vec<Value>,
     accounts: Value,
     secrets: Vec<String>,
 }
@@ -439,10 +441,14 @@ fn start_background() {
     every(Duration::from_secs(2), move || {
         for t in notes.poll() {
             let (codes, notices) = read_state(|s| (s.settings["codesInPill"] != false, s.settings["notificationsInPill"] != false));
+            let note = json!({ "app": t.app, "title": t.title, "body": t.body, "at": now_ms() });
+            // A focus session holds notifications back from the pill; they still collect in the panel.
+            let focusing = read_state(|s| s.timer["label"] == "Focus" && s.timer["finishedAt"].is_null());
+            with_state(|s| { s.notices.insert(0, note.clone()); s.notices.truncate(8); });
             if let (Some(code), true) = (&t.code, codes) {
                 with_state(|s| s.code = json!({ "value": code, "app": t.app, "at": now_ms() }));
-            } else if notices {
-                with_state(|s| s.notice = json!({ "app": t.app, "title": t.title, "body": t.body, "at": now_ms() }));
+            } else if notices && !focusing {
+                with_state(|s| s.notice = note);
             }
         }
     });
@@ -628,6 +634,7 @@ fn call(cmd: String, args: Value) -> Result<Value, String> {
             if !code.is_empty() && util::copy_text(&code) { with_state(|st| st.code = Value::Null); toast(&format!("Copied {code}")); }
             ok
         }
+        "noticesClear" => { with_state(|st| st.notices.clear()); ok }
         "dismiss" => { with_state(|st| { st.code = Value::Null; st.notice = Value::Null; }); ok }
         "openSettings" => { run_main(open_settings); ok }
         "openLauncher" => { run_main(toggle_launcher); ok }
@@ -722,6 +729,7 @@ fn main() {
                 toast: Value::Null,
                 code: Value::Null,
                 notice: Value::Null,
+                notices: vec![],
                 accounts: json!({}),
                 secrets: secrets::names(),
             }));

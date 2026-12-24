@@ -123,6 +123,8 @@ export interface AppState {
   code: { value: string; app: string; at: number } | null
   /** The latest notification, shown briefly in the pill. */
   notice: { app: string; title: string; body: string; at: number } | null
+  /** The latest notifications, newest first. */
+  notices: { app: string; title: string; body: string; at: number }[]
   accounts: { google?: boolean; microsoft?: boolean; notifications?: boolean }
   /** Names of saved widget keys, never their values. */
   secrets: string[]

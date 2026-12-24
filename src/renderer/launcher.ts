@@ -7,12 +7,19 @@ import { icon } from './icons'
 initGlass()
 const box = document.querySelector('.box') as HTMLElement
 
-// Plays the closing animation, then asks Rust to hide the window.
+// Plays the closing animation, then asks Rust to hide the window. Hiding gives focus back to the
+// window that had it, so a window opened afterwards (the chat) has to wait for that.
+let afterHide: (() => void) | null = null
 function hide() {
   box.classList.remove('opening')
   box.classList.add('closing')
-  setTimeout(() => { bridge().invoke('launcherHide'); box.classList.remove('closing') }, 110)
+  setTimeout(async () => {
+    await bridge().invoke('launcherHide')
+    box.classList.remove('closing')
+    afterHide?.(); afterHide = null
+  }, 110)
 }
+const openChat = (text: string | null) => { afterHide = () => bridge().invoke('chatOpen', { text }) }
 
 const q = document.getElementById('q') as HTMLInputElement
 const list = document.getElementById('results')!
@@ -66,7 +73,7 @@ function run(i: number) {
     case 'app': b.invoke('launch', { path: rest }); break
     case 'window': b.invoke('focus', { hwnd: rest }); break
     case 'setting': b.invoke('openUri', { uri: rest }); break
-    case 'ask': b.invoke('chatOpen', { text: rest }); break
+    case 'ask': openChat(rest); break
     case 'web': b.invoke('openUri', { uri: `https://duckduckgo.com/?q=${encodeURIComponent(rest)}` }); break
     case 'own':
       if (rest === 'settings') b.invoke('openSettings')
@@ -91,7 +98,7 @@ q.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowUp') { selected = Math.max(0, selected - 1); render(); e.preventDefault() }
   else if (e.key === 'Enter') run(selected)
   // Tab hands what is typed to the quick chat.
-  else if (e.key === 'Tab') { e.preventDefault(); const t = q.value.trim(); hide(); bridge().invoke('chatOpen', { text: t || null }); q.value = '' }
+  else if (e.key === 'Tab') { e.preventDefault(); openChat(q.value.trim() || null); hide(); q.value = '' }
   else if (e.key === 'Escape') { q.value = ''; hide() }
 })
 

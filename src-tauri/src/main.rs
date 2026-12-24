@@ -109,7 +109,13 @@ fn data_dir() -> PathBuf {
 }
 
 fn load_saved() -> Value {
-    let mut saved: Value = std::fs::read(data_dir().join("casement.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(json!({}));
+    let path = data_dir().join("casement.json");
+    let bytes = std::fs::read(&path).ok();
+    // Editors such as Notepad and PowerShell may save with a byte order mark.
+    let parsed = bytes.as_deref().and_then(|b| serde_json::from_slice::<Value>(b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(b)).ok());
+    // A file that cannot be read is kept aside rather than overwritten with the defaults.
+    if bytes.is_some() && parsed.is_none() { let _ = std::fs::rename(&path, data_dir().join("casement.unreadable.json")); }
+    let mut saved = parsed.unwrap_or(json!({}));
     let mut settings: Value = serde_json::from_str(DEFAULT_SETTINGS).unwrap();
     if let (Some(dst), Some(src)) = (settings.as_object_mut(), saved["settings"].as_object()) {
         for (k, v) in src { dst.insert(k.clone(), v.clone()); }
@@ -760,7 +766,7 @@ fn call(cmd: String, args: Value) -> Result<Value, String> {
                 "mic" => extra::set_microphone_muted(e["micMuted"] != true),
                 "brightness" => { let level = a["level"].as_f64().unwrap_or(50.0) as u32; std::thread::spawn(move || extra::set_brightness(level)); }
                 "desktop" => util::send_keys(&[(0x5B, false), (0x44, false), (0x44, true), (0x5B, true)]),
-                "osk" => util::open("osk.exe"),
+                "osk" => util::send_keys(&[(0x5B, false), (0x11, false), (0x4F, false), (0x4F, true), (0x11, true), (0x5B, true)]), // Win+Ctrl+O toggles it
                 "recycle" => util::open("shell:RecycleBinFolder"),
                 _ => {}
             }

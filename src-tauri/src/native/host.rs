@@ -12,7 +12,7 @@ use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
-use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, RegisterHotKey, MOD_ALT, MOD_NOREPEAT, MOD_WIN};
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABE_BOTTOM, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -71,6 +71,9 @@ pub fn start(events: Sender<HostEvent>) {
         let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class, w!("Casement"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance.into()), None) else { return };
         CALLBACK_MSG.store(RegisterWindowMessageW(w!("CasementAppBar")), Ordering::SeqCst);
         HOST.store(hwnd.0 as isize, Ordering::SeqCst);
+        // Win+Alt+Space opens the quick chat. A registered hotkey, unlike the keyboard hook, also
+        // works while one of Casement's own pages has focus.
+        let _ = RegisterHotKey(Some(hwnd), 1, MOD_WIN | MOD_ALT | MOD_NOREPEAT, 0x20);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
@@ -145,12 +148,6 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
         return pass();
     }
 
-    // Win+Alt+Space opens the quick chat.
-    if vk == 0x20 && WIN_DOWN.load(Ordering::SeqCst) && ALT_DOWN.load(Ordering::SeqCst) {
-        if down { ALT_USED.store(true, Ordering::SeqCst); emit(HostEvent::Chat); }
-        return LRESULT(1);
-    }
-
     if SWITCHER_ON.load(Ordering::SeqCst) && ALT_DOWN.load(Ordering::SeqCst) && vk == VK_TAB {
         if down {
             let back = (GetAsyncKeyState(VK_SHIFT) as u16 & 0x8000) != 0;
@@ -198,6 +195,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             2 /* ABN_FULLSCREENAPP */ => emit(HostEvent::Fullscreen(lparam.0 != 0)),
             _ => {}
         }
+        return LRESULT(0);
+    }
+    if msg == WM_HOTKEY {
+        // The chat takes focus while the keys are still held, so the hook never sees them let go.
+        WIN_DOWN.store(false, Ordering::SeqCst);
+        ALT_DOWN.store(false, Ordering::SeqCst);
+        emit(HostEvent::Chat);
         return LRESULT(0);
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)

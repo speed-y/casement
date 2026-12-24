@@ -165,7 +165,7 @@ function libraryIsland(id: string): HTMLElement | null {
   try { v = def.view(ctx(id), wdata.get(id)?.data) } catch { v = null }
   v ??= { icon: def.load ? 'timer' : 'app', text: def.load ? '…' : '—' }
   return h('div', {
-    class: `island surface ${def.click ? 'clickable' : ''}`, 'data-hit': true, 'data-pop': def.detail ? `w:${id}` : undefined, title: def.name,
+    class: `island surface ${def.click ? 'clickable' : ''}`, 'data-hit': true, 'data-pop': def.detail ? `w:${id}` : undefined, title: def.detail ? undefined : def.name,
     onclick: def.click ? () => { def.click!(ctx(id)); renderIslands() } : undefined,
     oncontextmenu: def.menu ? (e: Event) => { e.preventDefault(); def.menu!(ctx(id)); renderIslands() } : undefined,
   },

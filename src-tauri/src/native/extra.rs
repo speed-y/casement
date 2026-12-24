@@ -87,7 +87,7 @@ impl Counters {
         };
         json!({
             "gpu": gpu.min(100.0).round(),
-            "temp": if temp.is_finite() && temp > 0.0 { json!(temp.round()) } else { Value::Null },
+            "temp": if temp.is_finite() && temp > 20.0 { json!(temp.round()) } else { Value::Null },
             "topCpu": top(self.cpu, self.cores),
             "topMem": top(self.mem, 1_048_576.0),
         })
@@ -333,6 +333,8 @@ pub fn recent_files() -> Vec<Value> {
     let mut files: Vec<(std::time::SystemTime, String)> = entries.flatten().filter_map(|e| {
         let name = e.file_name().to_string_lossy().to_string();
         let name = name.strip_suffix(".lnk")?.to_string();
+        // Shortcuts to web pages and app links (ms-screenclip---…) are not files.
+        if name.contains("---") || name.starts_with("http") { return None; }
         Some((e.metadata().ok()?.modified().ok()?, name))
     }).collect();
     files.sort_by(|a, b| b.0.cmp(&a.0));

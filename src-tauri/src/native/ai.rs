@@ -73,7 +73,7 @@ pub fn claude_code() -> Value {
 /// %USERPROFILE%\.codex\sessions (the five-hour window and the weekly one).
 pub fn codex() -> Value {
     let Some(dir) = home().map(|h| h.join(r".codex\sessions")) else { return Value::Null };
-    for path in recent_logs(&dir, Duration::from_secs(8 * 86400)).into_iter().take(5) {
+    for path in recent_logs(&dir, Duration::from_secs(400 * 86400)).into_iter().take(5) {
         let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified()) else { continue };
         let at = modified.duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
         let last = lines(&path).filter(|v| v["payload"]["rate_limits"].is_object()).last();

@@ -148,6 +148,8 @@ const custom = (n: number): Widget => w({
 // spend widgets read the providers' billing APIs with an admin key, which stays encrypted here.
 const until = (t: number | null | undefined) => { if (!t) return ''; const m = Math.max(0, Math.round((t - Date.now()) / 60000)); return m >= 1440 ? `${Math.round(m / 1440)} d` : m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min` }
 const limitName = (mins: number | null) => (!mins ? 'Limit' : mins >= 10080 ? 'Weekly' : mins >= 1440 ? `${Math.round(mins / 1440)}-day` : `${Math.round(mins / 60)}-hour`)
+// A logged limit whose window has since ended no longer says anything.
+const live = (l: any) => (l && (!l.resetsAt || l.resetsAt > Date.now()) ? l : null)
 const monthStart = () => { const d = startOfDay(); d.setDate(1); return d }
 const daysThisMonth = () => new Date().getDate()
 
@@ -164,8 +166,17 @@ const aiWidgets: Widget[] = [
   w({ id: 'codex', name: 'Codex usage', category: 'AI', every: 60,
     about: 'How much of your ChatGPT plan\'s Codex limits you have used, as Codex last logged it on this PC; no key needed.',
     load: (c) => c.call('aiUsage', { tool: 'codex' }),
-    view: (_, d) => { const p = d?.primary; return p ? { icon: 'sparkle', text: `${Math.round(p.percent)}%`, sub: until(p.resetsAt), meter: p.percent / 100 } : { icon: 'sparkle', text: 'No Codex' } },
-    detail: (_, d) => (!d ? [{ left: 'Codex has not run on this PC' }] : [d.primary, d.secondary].filter(Boolean).map((l: any) => ({ left: limitName(l.minutes), right: `${Math.round(l.percent)}% · resets ${until(l.resetsAt)}` }))) }),
+    view: (_, d) => {
+      if (!d) return { icon: 'sparkle', text: 'No Codex' }
+      const p = live(d.primary)
+      return p ? { icon: 'sparkle', text: `${Math.round(p.percent)}%`, sub: until(p.resetsAt), meter: p.percent / 100 } : { icon: 'sparkle', text: 'Codex', sub: d.primary ? 'reset' : 'no limits' }
+    },
+    detail: (_, d) => {
+      if (!d) return [{ left: 'Codex has not run on this PC' }]
+      const limits = [d.primary, d.secondary].filter(Boolean)
+      if (!limits.length) return [{ left: 'Codex has not logged any plan limits yet' }]
+      return limits.map((l: any) => ({ left: limitName(l.minutes), right: live(l) ? `${Math.round(l.percent)}% · resets ${until(l.resetsAt)}` : 'Reset since last use' }))
+    } }),
   w({ id: 'openaispend', name: 'OpenAI API spend', category: 'AI', every: 900,
     about: 'What your OpenAI organisation has spent on the API this month. Needs an admin key (platform.openai.com → Settings → Admin keys).',
     options: [{ key: 'key', label: 'Admin key', secret: true }],

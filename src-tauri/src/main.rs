@@ -678,12 +678,15 @@ fn call(cmd: String, args: Value) -> Result<Value, String> {
         "quickToggle" => {
             let what = s(a, "what");
             let on = !read_state(|st| st.quick[&what].as_bool().unwrap_or(false));
-            quick::set_radio(what == "wifi", on);
-            // A radio reports its new state only once it has settled, so the tile shows the switch
-            // straight away and the next checks correct it if the switch failed.
+            // Switching waits until the radio has settled (seconds, for Bluetooth coming on), so the
+            // tile shows the switch first and a check once it is done corrects it if it failed.
             with_state(|st| st.quick[&what] = json!(on));
             QUICK_SETTLING.store(now_ms() + 4000, Ordering::SeqCst);
-            std::thread::spawn(|| { std::thread::sleep(Duration::from_secs(4)); refresh_quick(); });
+            std::thread::spawn(move || {
+                quick::set_radio(what == "wifi", on);
+                std::thread::sleep(Duration::from_secs(1));
+                refresh_quick();
+            });
             ok
         }
         // Windows' own sound output picker (Win+Ctrl+V).

@@ -199,7 +199,15 @@ fn create_windows() {
     launcher.on_window_event(move |e| if let WindowEvent::Focused(false) = e {
         // Focus can flicker away while the launcher is still being brought forward (for example when
         // a second casement.exe exits); take it back instead of closing.
-        if now_ms() - LAUNCHER_SHOWN.load(Ordering::SeqCst) < 400 { util::focus(hwnd(&l)); return; }
+        // Never from inside this handler: changing focus during a focus change hangs the window.
+        if now_ms() - LAUNCHER_SHOWN.load(Ordering::SeqCst) < 400 {
+            let h = util::hwnd_str(hwnd(&l));
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(30));
+                if LAUNCHER_SHOWN.load(Ordering::SeqCst) != 0 { util::focus(util::hwnd_from(&h)); }
+            });
+            return;
+        }
         if l.is_visible().unwrap_or(false) { LAUNCHER_BLURRED.store(now_ms(), Ordering::SeqCst); }
         let _ = l.hide();
     });

@@ -387,7 +387,6 @@ fn start_background() {
     let mut sampler = system::Sampler::default();
     every(Duration::from_secs(2), move || {
         let s = sampler.sample();
-        let (level, muted) = system::volume();
         with_state(|st| {
             let mut history: Vec<Value> = st.system["cpuHistory"].as_array().cloned().unwrap_or_default();
             history.push(json!(s.cpu));
@@ -397,8 +396,14 @@ fn start_background() {
                 "disks": s.disks, "netDown": s.net_down, "netUp": s.net_up, "uptime": s.uptime, "processes": s.processes,
             });
             st.battery = json!({ "present": s.battery_present, "percent": s.battery_percent, "charging": s.charging });
-            st.volume = json!({ "level": level, "muted": muted });
         });
+    });
+
+    // Checked often, so the island and slider follow the volume keys straight away.
+    every(Duration::from_millis(200), || {
+        let (level, muted) = system::volume();
+        let v = json!({ "level": level, "muted": muted });
+        if read_state(|s| s.volume != v) { with_state(|s| s.volume = v); }
     });
 
     let _ = MEDIA.set(Mutex::new(None));

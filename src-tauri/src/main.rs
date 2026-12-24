@@ -228,6 +228,13 @@ fn create_windows() {
         }
         if l.is_visible().unwrap_or(false) { LAUNCHER_BLURRED.store(now_ms(), Ordering::SeqCst); }
         let _ = l.hide();
+        // A click on the bar (its search button, say) takes focus from the launcher. The bar must
+        // not keep it, or the next Windows key tap goes to Windows rather than to the hook.
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(30));
+            let bar = win("bar").map(|b| util::hwnd_str(hwnd(&b)));
+            if bar.as_deref() == Some(util::foreground().as_str()) { util::focus(util::hwnd_from(&BEFORE_LAUNCHER.lock().unwrap())); }
+        });
     });
 
     page("chat", "chat.html").title("Casement chat").inner_size(560.0, 640.0).transparent(true).decorations(false).skip_taskbar(true).shadow(false).visible(false).build().expect("chat window");

@@ -55,18 +55,6 @@ pub fn focus(h: HWND) {
     }
 }
 
-/// Shows a window without taking focus from the app the person is using.
-pub fn show_inactive(h: HWND, no_activate_style: bool) {
-    unsafe {
-        if no_activate_style {
-            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-            SetWindowLongPtrW(h, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize);
-        }
-        let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
-        let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    }
-}
-
 /// Marks key presses Casement sends itself, so its own hook can tell them apart from real ones
 /// and from keys sent by other tools such as AutoHotkey or remote desktop.
 pub const OWN_INPUT: usize = 0xCA5E_0001;

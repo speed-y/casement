@@ -160,17 +160,29 @@ fn place_bar() {
     if !smoke() { host::set_appbar(bottom, (BAR_HEIGHT * scale).round() as i32); }
 }
 
+// Windows are shown and hidden only through Tauri, never with native calls: Tauri reapplies its own
+// idea of a window's visibility whenever it changes the window's style, and would hide a window it
+// believes is hidden.
 fn create_windows() {
-    let bar = page("bar", "bar.html").transparent(true).decorations(false).always_on_top(true).skip_taskbar(true).shadow(false).resizable(false).focused(false).visible(false).build().expect("bar window");
+    // The bar is created visible and unfocused (shown without taking focus), already in place.
+    let mut builder = page("bar", "bar.html").transparent(true).decorations(false).always_on_top(true).skip_taskbar(true).shadow(false).resizable(false).focused(false).visible(true);
+    if let Ok(Some(mon)) = app().primary_monitor() {
+        let scale = mon.scale_factor();
+        let (pos, size) = (mon.position(), mon.size());
+        let h = BAR_HEIGHT + PANEL_ROOM;
+        let y = if setting("position") == "bottom" { (pos.y as f64 + size.height as f64) / scale - h } else { pos.y as f64 / scale };
+        builder = builder.position(pos.x as f64 / scale, y).inner_size(size.width as f64 / scale, h);
+    }
+    let bar = builder.build().expect("bar window");
     let _ = bar.set_ignore_cursor_events(true);
     place_bar();
-    util::show_inactive(hwnd(&bar), false);
 
     let launcher = page("launcher", "launcher.html").inner_size(680.0, 520.0).transparent(true).decorations(false).always_on_top(true).skip_taskbar(true).shadow(false).resizable(false).visible(false).build().expect("launcher window");
     let l = launcher.clone();
     launcher.on_window_event(move |e| if let WindowEvent::Focused(false) = e { let _ = l.hide(); });
 
-    page("switcher", "switcher.html").transparent(true).decorations(false).always_on_top(true).skip_taskbar(true).shadow(false).resizable(false).focused(false).visible(false).build().expect("switcher window");
+    // Never focusable, so the app being switched from keeps focus and receives the switch.
+    page("switcher", "switcher.html").transparent(true).decorations(false).always_on_top(true).skip_taskbar(true).shadow(false).resizable(false).focused(false).focusable(false).visible(false).build().expect("switcher window");
 }
 
 fn open_settings() {
@@ -205,7 +217,7 @@ fn open_switcher(delta: i32) {
     SWITCHER_OPEN.store(true, Ordering::SeqCst);
     let windows = read_state(|s| s.windows.clone());
     let _ = app().emit_to("switcher", "switcher", json!({ "type": "open", "delta": delta, "windows": windows }));
-    util::show_inactive(hwnd(&sw), true);
+    let _ = sw.show();
     std::thread::spawn(move || {
         let thumbs: HashMap<String, Option<String>> = windows.iter().map(|w| (w.hwnd.clone(), shell::thumbnail(util::hwnd_from(&w.hwnd)))).collect();
         if SWITCHER_OPEN.load(Ordering::SeqCst) { let _ = app().emit_to("switcher", "thumbs", thumbs); }
@@ -226,10 +238,13 @@ fn on_host_event(e: HostEvent) {
         HostEvent::Switcher { kind, delta, key } => {
             if SWITCHER_OPEN.load(Ordering::SeqCst) { let _ = app().emit_to("switcher", "switcher", json!({ "type": kind, "delta": delta, "key": key })); }
         }
+        // A full-screen game or video covers the bar: drop it below, rather than hiding it, so
+        // nothing has to show it again (which would take focus).
         HostEvent::Fullscreen(on) => {
             BAR_HIDDEN.store(on, Ordering::SeqCst);
             if let Some(bar) = win("bar") {
-                if on { let _ = bar.hide(); } else { util::show_inactive(hwnd(&bar), false); }
+                let _ = bar.set_always_on_top(!on);
+                if on { let _ = bar.set_ignore_cursor_events(true); }
             }
         }
     }
@@ -306,10 +321,6 @@ fn accounts() -> Value {
 static NOTIFICATIONS_OK: AtomicBool = AtomicBool::new(false);
 
 fn start_background() {
-    let (tx, rx) = std::sync::mpsc::channel();
-    host::start(tx);
-    std::thread::spawn(move || for e in rx { on_host_event(e) });
-
     every(Duration::from_millis(700), || {
         let list = shell::windows();
         let changed = read_state(|s| s.windows != list);
@@ -366,6 +377,7 @@ fn start_background() {
 
     let mut notes = desktop::Notifications::open();
     NOTIFICATIONS_OK.store(notes.available(), Ordering::SeqCst);
+    with_state(|s| s.accounts = accounts());
     every(Duration::from_secs(2), move || {
         for t in notes.poll() {
             let (codes, notices) = read_state(|s| (s.settings["codesInPill"] != false, s.settings["notificationsInPill"] != false));
@@ -643,6 +655,12 @@ fn main() {
             let welcomed = saved["welcomed"].as_bool().unwrap_or(false);
             let _ = SAVED.set(Mutex::new(saved));
             with_state(|s| s.accounts = accounts());
+
+            // The host window owns the bar's reserved strip of screen, so it must exist before the bar.
+            let (tx, rx) = std::sync::mpsc::channel();
+            host::start(tx);
+            std::thread::spawn(move || for e in rx { on_host_event(e) });
+            host::wait_ready();
 
             create_windows();
             start_background();

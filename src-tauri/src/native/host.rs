@@ -67,8 +67,8 @@ pub fn start(events: Sender<HostEvent>) {
         let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: instance.into(), lpszClassName: class, ..Default::default() };
         RegisterClassW(&wc);
         let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class, w!("Casement"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance.into()), None) else { return };
-        HOST.store(hwnd.0 as isize, Ordering::SeqCst);
         CALLBACK_MSG.store(RegisterWindowMessageW(w!("CasementAppBar")), Ordering::SeqCst);
+        HOST.store(hwnd.0 as isize, Ordering::SeqCst);
         let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), Some(instance.into()), 0).ok();
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -77,6 +77,14 @@ pub fn start(events: Sender<HostEvent>) {
         }
         if let Some(h) = hook { let _ = UnhookWindowsHookEx(h); }
     });
+}
+
+/// Waits up to two seconds for the host window and its message loop to exist.
+pub fn wait_ready() {
+    for _ in 0..200 {
+        if HOST.load(Ordering::SeqCst) != 0 && CALLBACK_MSG.load(Ordering::SeqCst) != 0 { return; }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }
 
 pub fn configure(launcher: bool, switcher: bool) {

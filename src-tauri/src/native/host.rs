@@ -11,6 +11,7 @@ use std::sync::{Mutex, OnceLock};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABE_BOTTOM, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -69,12 +70,20 @@ pub fn start(events: Sender<HostEvent>) {
         let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, class, w!("Casement"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance.into()), None) else { return };
         CALLBACK_MSG.store(RegisterWindowMessageW(w!("CasementAppBar")), Ordering::SeqCst);
         HOST.store(hwnd.0 as isize, Ordering::SeqCst);
-        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), Some(instance.into()), 0).ok();
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+    });
+    // The keyboard hook gets a thread of its own. Windows lets a key through anyway when the hook
+    // answers late, so it must never wait behind the appbar window's talks with Explorer.
+    std::thread::spawn(|| unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        let instance = GetModuleHandleW(None).unwrap_or_default();
+        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), Some(instance.into()), 0).ok();
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() { DispatchMessageW(&msg); }
         if let Some(h) = hook { let _ = UnhookWindowsHookEx(h); }
     });
 }

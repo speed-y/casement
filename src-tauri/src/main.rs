@@ -299,12 +299,26 @@ fn on_host_event(e: HostEvent) {
         }
         // A full-screen game or video covers the bar: drop it below, rather than hiding it, so
         // nothing has to show it again (which would take focus).
-        HostEvent::Fullscreen(on) => {
-            BAR_HIDDEN.store(on, Ordering::SeqCst);
-            if let Some(bar) = win("bar") {
-                let _ = bar.set_always_on_top(!on);
-                if on { let _ = bar.set_ignore_cursor_events(true); }
-            }
+        // Windows also announces this for windows that are not full screen (opening Settings, for
+        // one), so it is checked against what is really in front.
+        HostEvent::Fullscreen(on) => set_bar_covered(on && screen_covered()),
+    }
+}
+
+fn screen_covered() -> bool {
+    let Some(mon) = win("bar").and_then(|b| b.primary_monitor().ok().flatten()) else { return false };
+    let (p, z) = (mon.position(), mon.size());
+    util::foreground_covers(p.x, p.y, p.x + z.width as i32, p.y + z.height as i32)
+}
+
+fn set_bar_covered(on: bool) {
+    BAR_HIDDEN.store(on, Ordering::SeqCst);
+    if let Some(bar) = win("bar") {
+        let _ = bar.set_always_on_top(!on);
+        if on {
+            let _ = bar.set_ignore_cursor_events(true);
+            // Close whatever was open: the pointer is no longer over the bar.
+            let _ = app().emit_to("bar", "pointer-out", ());
         }
     }
 }
@@ -507,7 +521,12 @@ fn start_hit_testing() {
     let mut last = (f64::NAN, f64::NAN);
     every(Duration::from_millis(33), move || {
         let Some(bar) = win("bar") else { return };
-        if BAR_HIDDEN.load(Ordering::SeqCst) { return; }
+        if BAR_HIDDEN.load(Ordering::SeqCst) {
+            inside = false;
+            // Windows does not always announce the end of full screen; notice it here.
+            if screen_covered() { return; }
+            set_bar_covered(false);
+        }
         let mut pt = POINT::default();
         if unsafe { GetCursorPos(&mut pt) }.is_err() { return; }
         let (Ok(origin), Ok(scale)) = (bar.outer_position(), bar.scale_factor()) else { return };

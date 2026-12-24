@@ -55,6 +55,20 @@ pub fn focus(h: HWND) {
     }
 }
 
+/// Whether the window in front covers the whole of the given screen rectangle, as a full-screen
+/// game or video does. The desktop and the taskbar cover it too, but do not count.
+pub fn foreground_covers(left: i32, top: i32, right: i32, bottom: i32) -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        let mut class = [0u16; 64];
+        let n = GetClassNameW(fg, &mut class) as usize;
+        if matches!(from_wide(&class[..n]).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "") { return false; }
+        let mut r = windows::Win32::Foundation::RECT::default();
+        if GetWindowRect(fg, &mut r).is_err() { return false; }
+        r.left <= left && r.top <= top && r.right >= right && r.bottom >= bottom
+    }
+}
+
 /// The window in front, as the string handle the rest of Casement uses.
 pub fn foreground() -> String { hwnd_str(unsafe { GetForegroundWindow() }) }
 

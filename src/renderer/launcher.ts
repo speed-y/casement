@@ -79,6 +79,12 @@ function run(i: number) {
 }
 
 q.addEventListener('input', refresh)
+// The Windows key closes the launcher. Rust also stops Windows opening Start when it is let go.
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Meta' || e.repeat) return
+  q.value = ''
+  bridge().invoke('launcherWinKey')
+}, true)
 q.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowDown') { selected = Math.min(results.length - 1, selected + 1); render(); e.preventDefault() }
   else if (e.key === 'ArrowUp') { selected = Math.max(0, selected - 1); render(); e.preventDefault() }

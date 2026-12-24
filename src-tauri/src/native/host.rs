@@ -11,7 +11,7 @@ use std::sync::{Mutex, OnceLock};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::{GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::Shell::{SHAppBarMessage, ABE_BOTTOM, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -19,7 +19,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Debug, Clone)]
 pub enum HostEvent {
     Launcher,
-    LauncherClose,
     Switcher { kind: &'static str, delta: i32, key: Option<String> },
     Fullscreen(bool),
 }
@@ -34,9 +33,6 @@ static APPBAR: Mutex<Option<(u32, i32)>> = Mutex::new(None);
 // Key state, touched only on the hook's thread.
 static WIN_DOWN: AtomicBool = AtomicBool::new(false);
 static WIN_COMBO: AtomicBool = AtomicBool::new(false);
-/// The Windows key went down while the launcher was open, and Windows was not told.
-static WIN_HELD: AtomicBool = AtomicBool::new(false);
-static LAUNCHER: AtomicIsize = AtomicIsize::new(0);
 static ALT_DOWN: AtomicBool = AtomicBool::new(false);
 static ALT_USED: AtomicBool = AtomicBool::new(false);
 static SWITCHING: AtomicBool = AtomicBool::new(false);
@@ -84,20 +80,10 @@ pub fn start(events: Sender<HostEvent>) {
     // answers late, so it must never wait behind the appbar window's talks with Explorer.
     std::thread::spawn(|| unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
-        HOOK_THREAD.store(GetCurrentThreadId(), Ordering::SeqCst);
         let instance = GetModuleHandleW(None).unwrap_or_default();
-        let install = || SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), Some(instance.into()), 0).ok();
-        let mut hook = install();
+        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), Some(instance.into()), 0).ok();
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            if msg.message == WM_REHOOK {
-                if let Some(h) = hook.take() { let _ = UnhookWindowsHookEx(h); }
-                hook = install();
-                super::util::trace("rehooked");
-            } else {
-                DispatchMessageW(&msg);
-            }
-        }
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() { DispatchMessageW(&msg); }
         if let Some(h) = hook { let _ = UnhookWindowsHookEx(h); }
     });
 }
@@ -109,20 +95,6 @@ pub fn wait_ready() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
-
-static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
-const WM_REHOOK: u32 = WM_APP + 1;
-
-/// Puts Casement's keyboard hook first in line again. Windows asks the newest hook first, and the
-/// launcher's web view installs one when it takes focus that lets keys through without asking
-/// the hooks installed before it, so Casement would never see a Windows key pressed in the launcher.
-pub fn rehook() {
-    let tid = HOOK_THREAD.load(Ordering::SeqCst);
-    if tid != 0 { unsafe { let _ = PostThreadMessageW(tid, WM_REHOOK, WPARAM(0), LPARAM(0)); } }
-}
-
-/// The launcher window: while it is open, the Windows key only closes it.
-pub fn set_launcher(h: HWND) { LAUNCHER.store(h.0 as isize, Ordering::SeqCst); }
 
 pub fn configure(launcher: bool, switcher: bool) {
     LAUNCHER_ON.store(launcher, Ordering::SeqCst);
@@ -143,22 +115,10 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
     let pass = || CallNextHookEx(None, code, wparam, lparam);
 
     if vk == VK_LWIN || vk == VK_RWIN {
-        let launcher = HWND(LAUNCHER.load(Ordering::SeqCst) as *mut _);
-        super::util::trace(&format!("win {} launcher={:?} visible={} fg={:?} held={} down_before={}", if down { "down" } else { "up" }, launcher.0, IsWindowVisible(launcher).as_bool(), GetForegroundWindow().0, WIN_HELD.load(Ordering::SeqCst), WIN_DOWN.load(Ordering::SeqCst)));
         if down {
-            if !WIN_DOWN.swap(true, Ordering::SeqCst) {
-                WIN_COMBO.store(false, Ordering::SeqCst);
-                // With the launcher open, Windows never sees this press, so it cannot open Start.
-                let held = LAUNCHER_ON.load(Ordering::SeqCst) && IsWindowVisible(launcher).as_bool();
-                WIN_HELD.store(held, Ordering::SeqCst);
-                // A lone Windows key opens Start whenever the launcher has focus, even with the key
-                // hidden from Windows, so the launcher closes (handing focus back) on the way down.
-                if held { emit(HostEvent::LauncherClose); }
-            }
-            if WIN_HELD.load(Ordering::SeqCst) { return LRESULT(1); }
+            if !WIN_DOWN.swap(true, Ordering::SeqCst) { WIN_COMBO.store(false, Ordering::SeqCst); }
         } else {
             WIN_DOWN.store(false, Ordering::SeqCst);
-            if WIN_HELD.swap(false, Ordering::SeqCst) { return LRESULT(1); }
             if LAUNCHER_ON.load(Ordering::SeqCst) && !WIN_COMBO.load(Ordering::SeqCst) {
                 send_keys(&[(VK_NONE, false), (VK_NONE, true), (vk as u16, true)]);
                 emit(HostEvent::Launcher);
@@ -167,14 +127,7 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
         }
         return pass();
     }
-    if WIN_DOWN.load(Ordering::SeqCst) && down {
-        WIN_COMBO.store(true, Ordering::SeqCst);
-        // A shortcut such as Win+E while the launcher is open: tell Windows about the held key now.
-        if WIN_HELD.swap(false, Ordering::SeqCst) {
-            send_keys(&[(VK_LWIN as u16, false), (vk as u16, false)]);
-            return LRESULT(1);
-        }
-    }
+    if WIN_DOWN.load(Ordering::SeqCst) && down { WIN_COMBO.store(true, Ordering::SeqCst); }
 
     if vk == VK_LMENU || vk == VK_RMENU || vk == VK_MENU {
         if down {

@@ -12,7 +12,7 @@ mod services;
 
 use casement_core::palette;
 use native::host::{self, HostEvent};
-use native::{desktop, media, quick, shell, system, util};
+use native::{desktop, extra, media, quick, shell, system, util};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -46,6 +46,8 @@ struct AppState {
     system: Value,
     battery: Value,
     volume: Value,
+    /// Facts and switches for the library widgets (see native/extra.rs).
+    extra: Value,
     /// Quick-settings radios: wifi and bluetooth, each true, false or null (not on this PC).
     quick: Value,
     weather: Value,
@@ -397,6 +399,8 @@ static NOTIFICATIONS_OK: AtomicBool = AtomicBool::new(false);
 fn start_background() {
     every(Duration::from_millis(700), || {
         let list = shell::windows();
+        let day = chrono::Datelike::num_days_from_ce(&chrono::Local::now().date_naive()) as i64;
+        extra::count_screen_time(list.iter().find(|w| w.active).map(|w| w.exe.as_str()).unwrap_or(""), 0.7, day);
         let changed = read_state(|s| s.windows != list);
         if changed { with_state(|s| s.windows = list); }
     });
@@ -415,6 +419,20 @@ fn start_background() {
             st.battery = json!({ "present": s.battery_present, "percent": s.battery_percent, "charging": s.charging });
         });
     });
+
+    // Widget facts: quick ones every 3 s, slow ones (devices, network, monitor) every 15 s.
+    let counters = Mutex::new(extra::Counters::open());
+    every(Duration::from_secs(3), move || {
+        let fast = counters.lock().unwrap().as_ref().map(|c| c.sample()).unwrap_or(json!({}));
+        let mut e = read_state(|s| s.extra.clone());
+        for (k, v) in fast.as_object().into_iter().flatten() { e[k] = v.clone(); }
+        e["keyboard"] = extra::keyboard();
+        e["keepAwake"] = json!(extra::keep_awake());
+        e["micMuted"] = json!(extra::microphone_muted());
+        e["screenTime"] = extra::screen_time();
+        if read_state(|s| s.extra != e) { with_state(|s| s.extra = e); }
+    });
+    every(Duration::from_secs(15), refresh_extra_slow);
 
     every(Duration::from_secs(3), || if now_ms() > QUICK_SETTLING.load(Ordering::SeqCst) { refresh_quick() });
 
@@ -510,6 +528,14 @@ fn start_background() {
 
 /// The bar window is taller than the bar so panels can unfold. Clicks pass through it except over
 /// what the page reports as solid (islands, the pill, open panels), checked against the cursor here.
+fn refresh_extra_slow() {
+    let slow = json!({
+        "dark": extra::dark_mode(), "recycle": extra::recycle_bin(), "connection": extra::connection(),
+        "brightness": extra::brightness(), "devices": extra::device_batteries(), "recent": extra::recent_files(),
+    });
+    with_state(|s| { if !s.extra.is_object() { s.extra = json!({}); } for (k, v) in slow.as_object().unwrap() { s.extra[k] = v.clone(); } });
+}
+
 /// Until when a radio that was just switched is left to settle before it is read again.
 static QUICK_SETTLING: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
@@ -691,6 +717,30 @@ fn call(cmd: String, args: Value) -> Result<Value, String> {
         }
         // Windows' own sound output picker (Win+Ctrl+V).
         "audioPicker" => { util::send_keys(&[(0x5B, false), (0x11, false), (0x56, false), (0x56, true), (0x11, true), (0x5B, true)]); ok }
+        // Actions behind the library widgets and quick controls.
+        "winAction" => {
+            let e = read_state(|st| st.extra.clone());
+            match s(a, "what").as_str() {
+                "keepAwake" => extra::set_keep_awake(e["keepAwake"] != true),
+                "dark" => extra::set_dark_mode(e["dark"] != true),
+                "keyboard" => extra::next_keyboard(),
+                "mic" => extra::set_microphone_muted(e["micMuted"] != true),
+                "brightness" => { let level = a["level"].as_f64().unwrap_or(50.0) as u32; std::thread::spawn(move || extra::set_brightness(level)); }
+                "desktop" => util::send_keys(&[(0x5B, false), (0x44, false), (0x44, true), (0x5B, true)]),
+                "osk" => util::open("osk.exe"),
+                "recycle" => util::open("shell:RecycleBinFolder"),
+                _ => {}
+            }
+            // Show the switch at once rather than at the next check.
+            match s(a, "what").as_str() {
+                "keepAwake" => with_state(|st| st.extra["keepAwake"] = json!(extra::keep_awake())),
+                "mic" => with_state(|st| st.extra["micMuted"] = json!(extra::microphone_muted())),
+                "dark" => with_state(|st| st.extra["dark"] = json!(extra::dark_mode())),
+                "brightness" => with_state(|st| st.extra["brightness"] = a["level"].clone()),
+                _ => {}
+            }
+            ok
+        }
         "noticesClear" => { with_state(|st| st.notices.clear()); ok }
         "dismiss" => { with_state(|st| { st.code = Value::Null; st.notice = Value::Null; }); ok }
         "openSettings" => { run_main(open_settings); ok }
@@ -778,6 +828,7 @@ fn main() {
                 battery: json!({ "present": false, "percent": 100, "charging": false }),
                 volume: json!({ "level": 0, "muted": false }),
                 quick: json!({}),
+                extra: json!({}),
                 weather: Value::Null,
                 events: vec![],
                 todos: saved["todos"].clone(),

@@ -1,4 +1,5 @@
 pub mod desktop;
+pub mod extra;
 pub mod host;
 pub mod media;
 pub mod quick;

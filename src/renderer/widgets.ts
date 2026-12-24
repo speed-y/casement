@@ -17,6 +17,8 @@ export interface Ctx {
   get(url: string, headers?: Record<string, string>): Promise<any>
   text(url: string, headers?: Record<string, string>): Promise<string>
   ping(host: string): Promise<number | null>
+  /** Runs one of Casement's Windows actions (see winAction in main.rs). */
+  act(what: string, args?: Record<string, unknown>): void
 }
 
 export interface Widget {
@@ -30,6 +32,9 @@ export interface Widget {
   load?: (c: Ctx) => Promise<any> | null
   view?: (c: Ctx, data: any) => View | null
   detail?: (c: Ctx, data: any) => Line[]
+  /** What a click on the island does; a right-click runs menu. */
+  click?: (c: Ctx) => void
+  menu?: (c: Ctx) => void
 }
 
 // ---------- Formatting ----------
@@ -79,6 +84,12 @@ export function isoWeek(d = new Date()): number {
 
 const aqiWord = (v: number) => (v <= 20 ? 'Good' : v <= 40 ? 'Fair' : v <= 60 ? 'Moderate' : v <= 80 ? 'Poor' : v <= 100 ? 'Very poor' : 'Extreme')
 const compass = (deg: number) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8]
+
+// A stopwatch and a break reminder keep their time here, in the bar page.
+const stopwatch = { start: 0, total: 0 }
+const breaks = { since: Date.now() }
+const clockText = (ms: number) => { const t = Math.floor(ms / 1000), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60; return `${h ? h + ':' : ''}${String(m).padStart(h ? 2 : 1, '0')}:${String(s).padStart(2, '0')}` }
+const size = (bytes: number) => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`
 
 // ---------- The widgets ----------
 
@@ -158,7 +169,62 @@ export const WIDGETS: Widget[] = [
     load: (c) => c.ping(c.cfg.host || 'one.one.one.one'),
     view: (c, ms) => ({ icon: 'net', text: ms == null ? 'Offline' : `${ms} ms`, sub: (c.cfg.host || 'one.one.one.one').split('.')[0] }) }),
 
+  w({ id: 'gpu', name: 'Graphics', category: 'System', about: 'How busy the graphics card is.',
+    view: ({ s }) => s.extra.gpu == null ? null : { icon: 'chart', text: `${s.extra.gpu}%`, sub: 'GPU', meter: s.extra.gpu } }),
+  w({ id: 'temperature', name: 'Temperature', category: 'System', about: 'The warmest temperature sensor Windows reports. Many desktop boards report none.',
+    view: ({ s }) => ({ icon: 'gauge', text: s.extra.temp == null ? '—' : `${s.extra.temp}°C`, sub: s.extra.temp == null ? 'no sensor' : undefined }) }),
+  w({ id: 'topcpu', name: 'Top processor apps', category: 'System', about: 'The app using the most processor; rest on it for the top five.',
+    view: ({ s }) => { const t = s.extra.topCpu?.[0]; return t ? { icon: 'cpu', text: t.name, sub: `${Math.round(t.value)}%` } : null },
+    detail: ({ s }) => (s.extra.topCpu ?? []).map((t) => ({ left: t.name, right: `${t.value}%` })) }),
+  w({ id: 'topmem', name: 'Top memory apps', category: 'System', about: 'The app using the most memory; rest on it for the top five.',
+    view: ({ s }) => { const t = s.extra.topMem?.[0]; return t ? { icon: 'memory', text: t.name, sub: `${Math.round(t.value)} MB` } : null },
+    detail: ({ s }) => (s.extra.topMem ?? []).map((t) => ({ left: t.name, right: `${Math.round(t.value)} MB` })) }),
+  w({ id: 'connection', name: 'Connection', category: 'System', about: 'The network you are on; rest on it for the details.',
+    view: ({ s }) => { const c = s.extra.connection; return c ? { icon: c.kind === 'Wi-Fi' ? 'wifi' : 'net', text: c.ssid || c.kind } : { icon: 'net', text: 'Offline' } },
+    detail: ({ s }) => { const c = s.extra.connection; return c ? [{ left: 'Adapter', right: c.adapter }, { left: 'Address', right: c.ip }, { left: 'Speed', right: `${c.mbps} Mb/s` }] : [] } }),
+  w({ id: 'ipaddress', name: 'Internet address', category: 'System', about: 'Your address on the local network and on the internet.', every: 600,
+    load: (c) => c.text('https://api.ipify.org'),
+    view: ({ s }, pub) => ({ icon: 'globe', text: s.extra.connection?.ip || '—', sub: pub ? undefined : 'local' }),
+    detail: ({ s }, pub) => [{ left: 'Local', right: s.extra.connection?.ip || '—' }, { left: 'Internet', right: pub || '—' }] }),
+  w({ id: 'keyboard', name: 'Keyboard layout', category: 'System', about: 'The input language in use. Click to switch to the next one.',
+    view: ({ s }) => ({ icon: 'key', text: s.extra.keyboard?.short || '—' }), click: (c) => c.act('keyboard') }),
+  w({ id: 'keepawake', name: 'Keep awake', category: 'System', about: 'Click to stop Windows sleeping or turning the screen off, and again to let it.',
+    view: ({ s }) => ({ icon: 'eye', text: s.extra.keepAwake ? 'Awake' : 'Sleep allowed' }), click: (c) => c.act('keepAwake') }),
+  w({ id: 'theme', name: 'Light or dark', category: 'System', about: 'Click to switch Windows and your apps between light and dark.',
+    view: ({ s }) => ({ icon: s.extra.dark ? 'moon' : 'sun', text: s.extra.dark ? 'Dark' : 'Light' }), click: (c) => c.act('dark') }),
+  w({ id: 'brightness', name: 'Brightness', category: 'System', about: 'Your main screen\'s brightness, for screens that allow it (DDC/CI). Change it in quick controls.',
+    view: ({ s }) => s.extra.brightness == null ? { icon: 'sun', text: '—', sub: 'not adjustable' } : { icon: 'sun', text: `${s.extra.brightness}%`, meter: s.extra.brightness } }),
+  w({ id: 'microphone', name: 'Microphone', category: 'System', about: 'Click to mute or unmute your microphone.',
+    view: ({ s }) => s.extra.micMuted == null ? { icon: 'mute', text: 'No mic' } : { icon: s.extra.micMuted ? 'mute' : 'volume', text: s.extra.micMuted ? 'Mic off' : 'Mic on' }, click: (c) => c.act('mic') }),
+  w({ id: 'devicebatteries', name: 'Device batteries', category: 'System', about: 'Battery levels of connected devices such as Bluetooth headphones and mice.',
+    view: ({ s }) => { const d = [...(s.extra.devices ?? [])].sort((a, b) => a.level - b.level)[0]; return d ? { icon: 'bluetooth', text: `${d.level}%`, sub: d.name, meter: d.level } : { icon: 'bluetooth', text: 'No devices' } },
+    detail: ({ s }) => (s.extra.devices ?? []).map((d) => ({ left: d.name, right: `${d.level}%` })) }),
+  w({ id: 'showdesktop', name: 'Show desktop', category: 'System', about: 'Click to show the desktop, and again to bring your windows back.',
+    view: () => ({ icon: 'window', text: 'Desktop' }), click: (c) => c.act('desktop') }),
+  w({ id: 'osk', name: 'On-screen keyboard', category: 'System', about: 'Click to open Windows\' on-screen keyboard.',
+    view: () => ({ icon: 'key', text: 'Keyboard' }), click: (c) => c.act('osk') }),
+  w({ id: 'recyclebin', name: 'Recycle Bin', category: 'System', about: 'What is in the Recycle Bin. Click to open it.',
+    view: ({ s }) => { const r = s.extra.recycle; return r ? { icon: 'box', text: r.items ? `${r.items} items` : 'Empty', sub: r.items ? size(r.bytes) : undefined } : null }, click: (c) => c.act('recycle') }),
+  w({ id: 'recent', name: 'Recently opened', category: 'Productivity', about: 'The files you opened last; rest on it for more.',
+    view: ({ s }) => { const f = s.extra.recent?.[0]; return f ? { icon: 'file', text: f.length > 22 ? f.slice(0, 21) + '…' : f } : null },
+    detail: ({ s }) => (s.extra.recent ?? []).map((f) => ({ left: f })) }),
+  w({ id: 'screentime', name: 'Screen time', category: 'Productivity', about: 'How long you have used the PC today, by app. Time away (two minutes without input) is not counted.',
+    view: ({ s }) => ({ icon: 'eye', text: dur(s.extra.screenTime?.total ?? 0), sub: 'today' }),
+    detail: ({ s }) => (s.extra.screenTime?.apps ?? []).map((a) => ({ left: a.name, right: dur(a.secs) })) }),
+  w({ id: 'stopwatch', name: 'Stopwatch', category: 'Productivity', about: 'Click to start or pause; right-click to reset.',
+    view: () => ({ icon: 'timer', text: clockText(stopwatch.total + (stopwatch.start ? Date.now() - stopwatch.start : 0)), sub: stopwatch.start ? undefined : 'paused' }),
+    click: () => { if (stopwatch.start) { stopwatch.total += Date.now() - stopwatch.start; stopwatch.start = 0 } else stopwatch.start = Date.now() },
+    menu: () => { stopwatch.start = 0; stopwatch.total = 0 } }),
+  w({ id: 'breaks', name: 'Breaks', category: 'Productivity', about: 'Reminds you to get up every so often. Click when you have had your break.',
+    options: [{ key: 'minutes', label: 'Every (minutes)', placeholder: '50' }],
+    view: (c) => { const left = (Number(c.cfg.minutes) || 50) * 60000 - (Date.now() - breaks.since); return left > 0 ? { icon: 'timer', text: `${Math.ceil(left / 60000)} min`, sub: 'to a break' } : { icon: 'alert', text: 'Take a break' } },
+    click: () => { breaks.since = Date.now() } }),
+
   // Time
+  w({ id: 'monthprogress', name: 'Month progress', category: 'Time', about: 'How much of this month has gone.', view: () => { const d = new Date(), a = new Date(d.getFullYear(), d.getMonth(), 1).getTime(), b = new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime(); const p = ((Date.now() - a) / (b - a)) * 100; return { icon: 'calendar', text: `${Math.floor(p)}%`, sub: d.toLocaleDateString('en-GB', { month: 'long' }), meter: p } } }),
+  w({ id: 'sevenday', name: 'Seven-day strip', category: 'Time', about: 'This week at a glance; rest on it for each day\'s events.',
+    view: () => { const d = new Date(); return { icon: 'calendar', text: `Week ${isoWeek(d)}`, sub: d.toLocaleDateString('en-GB', { weekday: 'short' }) } },
+    detail: ({ s }) => Array.from({ length: 7 }, (_, i) => { const d = startOfDay(); d.setDate(d.getDate() + i); const e = d.getTime(); const n = s.events.filter((x) => x.start >= e && x.start < e + 864e5).length; return { left: d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric' }), right: n ? `${n} event${n > 1 ? 's' : ''}` : '' } }) }),
   w({ id: 'date', name: 'Date', category: 'Time', about: 'The full date.', view: () => ({ icon: 'calendar', text: new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) }) }),
   w({ id: 'week', name: 'Week number', category: 'Time', about: 'The ISO week of the year.', view: () => ({ icon: 'calendar', text: `Week ${isoWeek()}` }) }),
   w({ id: 'dayprogress', name: 'Day progress', category: 'Time', about: 'How much of today has gone.', view: () => { const p = ((Date.now() - startOfDay().getTime()) / 864e5) * 100; return { icon: 'sun', text: `${Math.floor(p)}%`, sub: 'of today', meter: p } } }),

@@ -123,6 +123,14 @@ export interface AppState {
   code: { value: string; app: string; at: number } | null
   /** The latest notification, shown briefly in the pill. */
   notice: { app: string; title: string; body: string; at: number } | null
+  /** Windows facts and switches for the library widgets (Rust: native/extra.rs). */
+  extra: {
+    gpu?: number; temp?: number | null; topCpu?: { name: string; value: number }[]; topMem?: { name: string; value: number }[]
+    keyboard?: { short: string; full: string }; keepAwake?: boolean; micMuted?: boolean | null; dark?: boolean | null
+    recycle?: { items: number; bytes: number } | null; brightness?: number | null; recent?: string[]
+    connection?: { kind: string; adapter: string; ssid?: string | null; ip: string; mbps: number } | null
+    devices?: { name: string; level: number }[]; screenTime?: { total: number; apps: { name: string; secs: number }[] }
+  }
   /** Quick-settings radios; null when the PC has no such radio. */
   quick: { wifi?: boolean | null; bluetooth?: boolean | null }
   /** The latest notifications, newest first. */

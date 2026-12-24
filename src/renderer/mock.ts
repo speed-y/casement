@@ -30,6 +30,7 @@ if (!(window as { casement?: unknown }).casement) {
     toast: null,
     code: pill === 'code' ? { value: '482913', app: 'Messages', at: t } : null,
     quick: { wifi: true, bluetooth: false },
+    extra: { gpu: 23, temp: 54, topCpu: [{ name: 'chrome', value: 12.4 }, { name: 'Code', value: 6.1 }], topMem: [{ name: 'chrome', value: 2140 }, { name: 'Code', value: 880 }], keyboard: { short: 'EN', full: 'en-GB' }, keepAwake: false, micMuted: false, dark: true, recycle: { items: 14, bytes: 320000000 }, brightness: 70, recent: ['Quarterly plan.pdf', 'harbour.jpg'], connection: { kind: 'Wi-Fi', adapter: 'Wi-Fi', ssid: 'Harbour', ip: '192.168.1.24', mbps: 866 }, devices: [{ name: 'Headphones', level: 62 }], screenTime: { total: 15300, apps: [{ name: 'Code', secs: 8100 }, { name: 'chrome', secs: 5200 }] } },
     notices: [
       { app: 'Chat', title: 'Sam', body: 'Dinner at 7? Bring the good bread', at: t - 4 * 60000 },
       { app: 'Mail', title: 'Invoice #2041 paid', body: 'Thanks, the payment for December has gone through.', at: t - 38 * 60000 },

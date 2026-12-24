@@ -153,6 +153,7 @@ function ctx(id: string): Ctx {
     text: getText,
     get: async (url, headers) => JSON.parse(await getText(url, headers)),
     ping: (host) => bridge().invoke<number | null>('ping', { host }),
+    act: (what, args) => { bridge().invoke('winAction', { what, ...args }) },
   }
 }
 
@@ -162,7 +163,11 @@ function libraryIsland(id: string): HTMLElement | null {
   let v = null
   try { v = def.view(ctx(id), wdata.get(id)?.data) } catch { v = null }
   v ??= { icon: def.load ? 'timer' : 'app', text: def.load ? '…' : '—' }
-  return h('div', { class: 'island surface', 'data-hit': true, 'data-pop': def.detail ? `w:${id}` : undefined, title: def.name },
+  return h('div', {
+    class: `island surface ${def.click ? 'clickable' : ''}`, 'data-hit': true, 'data-pop': def.detail ? `w:${id}` : undefined, title: def.name,
+    onclick: def.click ? () => { def.click!(ctx(id)); renderIslands() } : undefined,
+    oncontextmenu: def.menu ? (e: Event) => { e.preventDefault(); def.menu!(ctx(id)); renderIslands() } : undefined,
+  },
     h('span', { html: icon(v.icon, 15) }), h('span', { class: 'num' }, v.text), v.sub ? h('span', { class: 'sub' }, v.sub) : null,
     v.meter != null ? h('span', { class: 'meter', html: `<i style="width:${Math.min(100, Math.max(0, v.meter))}%"></i>` }) : null)
 }
@@ -187,6 +192,8 @@ async function loadWidgets() {
   }
 }
 setInterval(loadWidgets, 5000)
+// Widgets that count seconds in the page redraw every second.
+setInterval(() => { if (s && [...s.settings.left, ...s.settings.right].some((id) => id === 'stopwatch' || id === 'breaks')) renderIslands() }, 1000)
 
 function renderIslands() {
   for (const [el, ids] of [[left, s.settings.left], [right, s.settings.right]] as const) {
@@ -471,16 +478,34 @@ function quickPopover(): HTMLElement {
     const on = s.quick[what]
     return on == null ? tile(ico, label, uri(page)) : tile(ico, label, () => bridge().invoke('quickToggle', { what }), on)
   }
+  // Brightness, for screens that accept it. Monitors take a moment per change, so a drag sends at most
+  // one level every 150 ms and the final one on release.
+  let bright: HTMLElement | null = null
+  if (s.extra.brightness != null) {
+    const b = h('input', { type: 'range', min: '0', max: '100', value: String(s.extra.brightness) })
+    const shown = h('span', { class: 'num dim' }, b.value)
+    let last = 0
+    const send = () => { last = Date.now(); bridge().invoke('winAction', { what: 'brightness', level: Number(b.value) }) }
+    b.addEventListener('input', () => { shown.textContent = b.value; if (Date.now() - last > 150) send() })
+    b.addEventListener('change', send)
+    b.addEventListener('pointerdown', () => { sliding = true })
+    bright = h('div', { class: 'slider' }, h('span', { html: icon('sun', 16) }), b, shown)
+  }
+  const act = (what: string) => () => bridge().invoke('winAction', { what })
   return h('div', {},
     h('div', { class: 'slider' },
       h('button', { html: icon(s.volume.muted ? 'mute' : 'volume', 16), title: 'Mute', onclick: () => bridge().invoke('volume', { muted: !s.volume.muted }) }), vol,
       level),
+    bright,
     h('div', { class: 'tiles' },
       toggle('wifi', 'Wi-Fi', 'wifi', 'ms-settings:network-wifi'),
       toggle('bluetooth', 'Bluetooth', 'bluetooth', 'ms-settings:bluetooth'),
       tile('volume', 'Output', () => bridge().invoke('audioPicker')),
       // Windows ignores Night light changes made outside Settings, so this tile opens it.
       tile('moon', 'Night light', uri('ms-settings:nightlight')),
+      tile('sun', 'Dark mode', act('dark'), !!s.extra.dark),
+      s.extra.micMuted == null ? tile('mute', 'No mic', () => {}) : tile(s.extra.micMuted ? 'mute' : 'volume', s.extra.micMuted ? 'Mic off' : 'Mic on', act('mic'), !s.extra.micMuted),
+      tile('eye', 'Keep awake', act('keepAwake'), !!s.extra.keepAwake),
       tile('snip', 'Screenshot', uri('ms-screenclip:')),
       tile('lock', 'Lock', () => bridge().invoke('lock')),
     ),

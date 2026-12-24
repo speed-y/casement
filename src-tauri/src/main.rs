@@ -681,6 +681,8 @@ fn call(cmd: String, args: Value) -> Result<Value, String> {
                 _ => {}
             }
             refresh_quick();
+            // Radios take a moment to settle; look again shortly so the tile catches up.
+            std::thread::spawn(|| { std::thread::sleep(Duration::from_millis(1200)); refresh_quick(); });
             ok
         }
         // Windows' own sound output picker (Win+Ctrl+V).

@@ -83,9 +83,16 @@ pub fn set_night_light(on: bool) {
         data[18] = 0x13;
         data.drain(23..25);
     }
-    // A newer time stamp is what makes Windows apply the change.
+    // Settings renews both time stamps on every switch: the Unix time after 2A 06, and the FILETIME
+    // after D0 0A 02 C6 14.
     let now = varint(unix_now());
     if now.len() == 5 { data[10..15].copy_from_slice(&now); }
+    const MARK: [u8; 5] = [0xD0, 0x0A, 0x02, 0xC6, 0x14];
+    if let Some(at) = data.windows(5).position(|w| w == MARK).map(|i| i + 5) {
+        if let Some(end) = data[at..].iter().position(|b| b & 0x80 == 0).map(|n| at + n + 1) {
+            data.splice(at..end, varint((unix_now() + 11_644_473_600) * 10_000_000));
+        }
+    }
     let (key, name) = (HSTRING::from(NIGHT_KEY), HSTRING::from("Data"));
     unsafe {
         let _ = RegSetKeyValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()), REG_BINARY.0, Some(data.as_ptr().cast()), data.len() as u32);

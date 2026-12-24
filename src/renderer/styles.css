@@ -127,6 +127,7 @@ input { font: inherit; color: inherit; }
 .ring .fill { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset 1s linear; }
 
 /* ---------- Panels ---------- */
+/* Cards slide in only as a panel opens (.opening), not each time one is redrawn. */
 
 /* Panels unfold out of what opened them: a clip that starts as a sliver at their top and grows
    to the full card (clip-path keeps the glass background pinned, unlike a transform). */
@@ -135,17 +136,17 @@ input { font: inherit; color: inherit; }
   opacity: 0; pointer-events: none;
   clip-path: inset(0 var(--from-x, 40%) calc(100% - 26px) var(--from-x, 40%) round 13px);
   transition: clip-path 0.42s cubic-bezier(.2, .9, .25, 1.04), opacity 0.2s ease;
-  max-height: 540px; overflow: hidden;
+  max-height: calc(100vh - 50px); overflow: hidden;
 }
 #root.bottom .panel { top: auto; bottom: 38px; clip-path: inset(calc(100% - 26px) var(--from-x, 40%) 0 var(--from-x, 40%) round 13px); }
 .panel.open { opacity: 1; pointer-events: auto; clip-path: inset(0 0 0 0 round 24px) !important; }
 .panel .stack > * { flex: none; }
-.panel .stack, .panel > div { max-height: 516px; overflow: auto; scrollbar-width: none; }
-.panel.open .stack > *, .panel.open > div > * { animation: card-in 0.45s cubic-bezier(.2, .8, .3, 1) both; }
-.panel.open .stack > *:nth-child(2) { animation-delay: 0.05s; }
-.panel.open .stack > *:nth-child(3) { animation-delay: 0.1s; }
-.panel.open .stack > *:nth-child(4) { animation-delay: 0.15s; }
-.panel.open .stack > *:nth-child(5) { animation-delay: 0.2s; }
+.panel .stack, .panel > div { max-height: calc(100vh - 74px); overflow: auto; scrollbar-width: none; }
+.panel.opening .stack > *, .panel.opening > div > * { animation: card-in 0.45s cubic-bezier(.2, .8, .3, 1) both; }
+.panel.opening .stack > *:nth-child(2) { animation-delay: 0.05s; }
+.panel.opening .stack > *:nth-child(3) { animation-delay: 0.1s; }
+.panel.opening .stack > *:nth-child(4) { animation-delay: 0.15s; }
+.panel.opening .stack > *:nth-child(5) { animation-delay: 0.2s; }
 @keyframes open-down { from { opacity: 0; clip-path: inset(0 30% 70% 30% round 26px); } to { opacity: 1; clip-path: inset(0 round 26px); } }
 @keyframes close-up { to { opacity: 0; clip-path: inset(0 12% 40% 12% round 26px); } }
 @keyframes open-mid { from { opacity: 0; clip-path: inset(30% 30% round 28px); } to { opacity: 1; clip-path: inset(0 round 28px); } }

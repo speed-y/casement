@@ -25,7 +25,8 @@ use tauri_plugin_autostart::ManagerExt;
 use windows::Win32::Foundation::HWND;
 
 const BAR_HEIGHT: f64 = 36.0;
-const PANEL_ROOM: f64 = 560.0;
+/// Room below the bar for the panel: most of the screen's height, up to 900 logical px.
+fn panel_room(screen_height: f64) -> f64 { (screen_height - BAR_HEIGHT - 60.0).clamp(300.0, 900.0) }
 
 const DEFAULT_SETTINGS: &str = r#"{
   "position": "top", "hideTaskbar": true, "launchAtLogin": false, "city": "", "units": "celsius", "clock24h": true,
@@ -156,7 +157,7 @@ fn bar_rect() -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>, f64)> {
     let mon = win("bar")?.primary_monitor().ok()??;
     let scale = mon.scale_factor();
     let (pos, size) = (mon.position(), mon.size());
-    let h = ((BAR_HEIGHT + PANEL_ROOM) * scale).round() as u32;
+    let h = ((BAR_HEIGHT + panel_room(size.height as f64 / scale)) * scale).round() as u32;
     let y = if setting("position") == "bottom" { pos.y + size.height as i32 - h as i32 } else { pos.y };
     Some((PhysicalPosition::new(pos.x, y), PhysicalSize::new(size.width, h), scale))
 }
@@ -187,7 +188,7 @@ fn create_windows() {
     if let Ok(Some(mon)) = app().primary_monitor() {
         let scale = mon.scale_factor();
         let (pos, size) = (mon.position(), mon.size());
-        let h = BAR_HEIGHT + PANEL_ROOM;
+        let h = BAR_HEIGHT + panel_room(size.height as f64 / scale);
         let y = if setting("position") == "bottom" { (pos.y as f64 + size.height as f64) / scale - h } else { pos.y as f64 / scale };
         builder = builder.position(pos.x as f64 / scale, y).inner_size(size.width as f64 / scale, h);
     }

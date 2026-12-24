@@ -547,6 +547,13 @@ function reportHits() {
 let panelTimer: number | undefined
 let popTimer: number | undefined
 
+// Marks a panel as just opened while its cards play their entrance.
+function flashOpening(el: HTMLElement) {
+  el.classList.add('opening')
+  clearTimeout(Number(el.dataset.openingTimer))
+  el.dataset.openingTimer = String(setTimeout(() => el.classList.remove('opening'), 800))
+}
+
 function setPanel(open: boolean) {
   clearTimeout(panelTimer)
   panelTimer = window.setTimeout(() => {
@@ -558,6 +565,7 @@ function setPanel(open: boolean) {
     }
     if (open) panel.style.setProperty('--from-x', `${Math.max(0, (440 - pill.offsetWidth) / 2)}px`)
     panel.classList.toggle('open', open)
+    if (open) flashOpening(panel)
     if (open) { setPop(null, null); renderPanel() }
     reportHits()
   }, open ? 140 : 280)
@@ -573,6 +581,7 @@ function setPop(kind: string | null, anchor: HTMLElement | null) {
       renderPopover()
       popover.style.setProperty('--from-x', `${Math.max(0, (popover.offsetWidth - anchor!.offsetWidth) / 2)}px`)
       popover.classList.add('open')
+      flashOpening(popover)
       reportHits()
     } else if (!kind) {
       if (popover.contains(document.activeElement) && document.hasFocus()) return

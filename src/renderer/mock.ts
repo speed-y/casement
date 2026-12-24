@@ -55,6 +55,12 @@ if (!(window as { casement?: unknown }).casement) {
     aiUsage: ({ tool }) => tool === 'codex'
       ? { primary: { percent: 38, minutes: 300, resetsAt: Date.now() + 132 * 60000 }, secondary: { percent: 61, minutes: 10080, resetsAt: Date.now() + 3 * 864e5 } }
       : { today: 2_481_000, block: 812_400, resetsAt: Date.now() + 97 * 60000 },
+    chatSend: ({ id, messages }) => {
+      const words = `Here is a sample reply to “${messages.at(-1).content}”. In Casement it comes from **your own** Claude, ChatGPT or Grok.\n\n\`\`\`ts\nconst answer = 42\n\`\`\``.split(/(?<= )/)
+      words.forEach((w: string, i: number) => setTimeout(() => emit('chat', { id, delta: w }), 40 * i))
+      setTimeout(() => emit('chat', { id, done: true }), 40 * words.length + 20)
+    },
+    secretSet: ({ name }) => { state.secrets = [...state.secrets, name]; emit('state', state) },
     timerStart: ({ seconds, label }) => { state.timer = { label, duration: seconds, endsAt: Date.now() + seconds * 1000 }; emit('state', state) },
     volume: ({ level, muted }) => { state.volume = { level: level ?? state.volume.level, muted: muted ?? state.volume.muted }; emit('state', state) },
     quickToggle: ({ what }) => { state.quick = { ...state.quick, [what]: !state.quick[what as 'wifi'] }; emit('state', state) },

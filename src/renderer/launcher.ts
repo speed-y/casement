@@ -32,7 +32,7 @@ async function loadApps() {
 }
 let selected = 0
 
-const kindIcon: Record<LauncherResult['kind'], string> = { calc: 'calc', command: 'timer', app: 'app', setting: 'gear', web: 'web', window: 'window' }
+const kindIcon: Record<LauncherResult['kind'], string> = { calc: 'calc', command: 'timer', app: 'app', setting: 'gear', web: 'web', window: 'window', ask: 'sparkle' }
 
 function render() {
   list.replaceChildren(...results.map((r, i) => h('div', {
@@ -66,6 +66,7 @@ function run(i: number) {
     case 'app': b.invoke('launch', { path: rest }); break
     case 'window': b.invoke('focus', { hwnd: rest }); break
     case 'setting': b.invoke('openUri', { uri: rest }); break
+    case 'ask': b.invoke('chatOpen', { text: rest }); break
     case 'web': b.invoke('openUri', { uri: `https://duckduckgo.com/?q=${encodeURIComponent(rest)}` }); break
     case 'own':
       if (rest === 'settings') b.invoke('openSettings')
@@ -89,6 +90,8 @@ q.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowDown') { selected = Math.min(results.length - 1, selected + 1); render(); e.preventDefault() }
   else if (e.key === 'ArrowUp') { selected = Math.max(0, selected - 1); render(); e.preventDefault() }
   else if (e.key === 'Enter') run(selected)
+  // Tab hands what is typed to the quick chat.
+  else if (e.key === 'Tab') { e.preventDefault(); const t = q.value.trim(); hide(); bridge().invoke('chatOpen', { text: t || null }); q.value = '' }
   else if (e.key === 'Escape') { q.value = ''; hide() }
 })
 

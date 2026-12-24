@@ -19,7 +19,11 @@ export interface Settings {
   googleClientId: string
   googleClientSecret: string
   microsoftClientId: string
+  /** Quick chat: which AI answers, and a model name per provider (blank for its default). */
+  chat: { provider: ChatProvider; models: Record<string, string> }
 }
+
+export type ChatProvider = 'claude-cli' | 'codex-cli' | 'anthropic' | 'openai' | 'xai'
 
 export interface WindowInfo {
   hwnd: string
@@ -142,7 +146,7 @@ export interface AppState {
 
 export interface LauncherResult {
   id: string
-  kind: 'calc' | 'command' | 'app' | 'setting' | 'web' | 'window'
+  kind: 'calc' | 'command' | 'app' | 'setting' | 'web' | 'window' | 'ask'
   title: string
   subtitle: string
   icon?: string
@@ -174,4 +178,5 @@ export const defaultSettings: Settings = {
   googleClientId: '',
   googleClientSecret: '',
   microsoftClientId: '',
+  chat: { provider: 'claude-cli', models: {} },
 }

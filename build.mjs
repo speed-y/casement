@@ -8,7 +8,7 @@ if (process.argv.includes('--tests')) {
   })
 } else {
   await build({
-    entryPoints: ['tauri', 'bar', 'launcher', 'switcher', 'settings', 'mock'].map((n) => `src/renderer/${n}.ts`),
+    entryPoints: ['tauri', 'bar', 'launcher', 'switcher', 'settings', 'chat', 'mock'].map((n) => `src/renderer/${n}.ts`),
     outdir: 'dist/renderer', bundle: true, platform: 'browser', format: 'iife', logLevel: 'warning',
   })
   mkdirSync('dist/renderer', { recursive: true })

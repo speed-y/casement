@@ -5,6 +5,7 @@
 //! and the internet (weather, calendars, lyrics), and keep one state that is pushed to the four pages:
 //! the bar, the launcher, the switcher and settings. The pages call back through the `call` command.
 
+mod chat;
 mod native;
 mod oauth;
 mod secrets;
@@ -33,7 +34,8 @@ const DEFAULT_SETTINGS: &str = r#"{
   "worldClock": { "label": "Tokyo", "timeZone": "Asia/Tokyo" }, "calendars": [], "lyrics": true,
   "notificationsInPill": true, "codesInPill": true,
   "left": ["system", "memory", "clock", "weather"], "right": ["apps", "quick", "battery", "worldclock"],
-  "widgets": {}, "googleClientId": "", "googleClientSecret": "", "microsoftClientId": ""
+  "widgets": {}, "googleClientId": "", "googleClientSecret": "", "microsoftClientId": "",
+  "chat": { "provider": "claude-cli", "models": {} }
 }"#;
 
 #[derive(Serialize, Clone)]
@@ -222,6 +224,8 @@ fn create_windows() {
         let _ = l.hide();
     });
 
+    page("chat", "chat.html").title("Casement chat").inner_size(560.0, 640.0).transparent(true).decorations(false).skip_taskbar(true).shadow(false).visible(false).build().expect("chat window");
+
     // Never focusable, so the app being switched from keeps focus and receives the switch.
     page("switcher", "switcher.html").transparent(true).decorations(false).always_on_top(true).skip_taskbar(true).shadow(false).resizable(false).focused(false).focusable(false).visible(false).build().expect("switcher window");
 }
@@ -285,6 +289,34 @@ fn open_switcher(delta: i32) {
     });
 }
 
+/// The window that was in front when the chat opened, given focus back when it hides.
+static BEFORE_CHAT: Mutex<String> = Mutex::new(String::new());
+
+/// Win+Alt+Space and the launcher's "Ask" open the chat; the shortcut closes it again when it is in front.
+fn toggle_chat(text: Option<String>) {
+    let Some(c) = win("chat") else { return };
+    let front = util::foreground() == util::hwnd_str(hwnd(&c));
+    if text.is_none() && front && c.is_visible().unwrap_or(false) { hide_chat(); return; }
+    if !c.is_visible().unwrap_or(false) {
+        if let Ok(Some(mon)) = c.primary_monitor() {
+            let scale = mon.scale_factor();
+            let (pos, size) = (mon.position(), mon.size());
+            let w = (560.0 * scale) as i32;
+            let _ = c.set_position(PhysicalPosition::new(pos.x + (size.width as i32 - w) / 2, pos.y + (size.height as f64 * 0.14) as i32));
+        }
+    }
+    if util::foreground_is_own().is_none() { *BEFORE_CHAT.lock().unwrap() = util::foreground(); }
+    let _ = c.show();
+    util::focus(hwnd(&c));
+    let _ = app().emit_to("chat", "chat-open", json!({ "text": text }));
+}
+
+fn hide_chat() {
+    let Some(c) = win("chat") else { return };
+    if util::foreground() == util::hwnd_str(hwnd(&c)) { util::focus(util::hwnd_from(&BEFORE_CHAT.lock().unwrap())); }
+    let _ = c.hide();
+}
+
 fn close_switcher(target: Option<&str>) {
     SWITCHER_OPEN.store(false, Ordering::SeqCst);
     host::end_switcher();
@@ -295,6 +327,7 @@ fn close_switcher(target: Option<&str>) {
 fn on_host_event(e: HostEvent) {
     match e {
         HostEvent::Launcher => toggle_launcher(),
+        HostEvent::Chat => toggle_chat(None),
         HostEvent::Switcher { kind: "open", delta, .. } => open_switcher(delta),
         HostEvent::Switcher { kind, delta, key } => {
             if SWITCHER_OPEN.load(Ordering::SeqCst) { let _ = app().emit_to("switcher", "switcher", json!({ "type": kind, "delta": delta, "key": key })); }
@@ -746,6 +779,15 @@ fn call(cmd: String, args: Value) -> Result<Value, String> {
             let tool = s(a, "tool");
             Ok(std::thread::spawn(move || if tool == "codex" { ai::codex() } else { ai::claude_code() }).join().unwrap_or(Value::Null))
         }
+        "chatSend" => {
+            let (id, provider, model) = (s(a, "id"), s(a, "provider"), s(a, "model"));
+            let messages = a["messages"].as_array().cloned().unwrap_or_default();
+            std::thread::spawn(move || chat::send(id, provider, model, messages, secrets::get, |v| { let _ = app().emit_to("chat", "chat", v); }));
+            ok
+        }
+        "chatStop" => { chat::stop(); ok }
+        "chatOpen" => { let text = a["text"].as_str().map(str::to_string); let _ = app().run_on_main_thread(move || toggle_chat(text)); ok }
+        "chatHide" => { hide_chat(); ok }
         "noticesClear" => { with_state(|st| st.notices.clear()); ok }
         "dismiss" => { with_state(|st| { st.code = Value::Null; st.notice = Value::Null; }); ok }
         "openSettings" => { run_main(open_settings); ok }

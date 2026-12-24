@@ -97,6 +97,7 @@ export function search(query: string, apps: AppEntry[], windows: WindowInfo[], n
 
   out.sort((a, b) => b.score - a.score)
   const results = out.slice(0, 8).map(({ score: _s, ...r }) => r)
+  results.push({ id: `ask:${q}`, kind: 'ask', title: `Ask AI “${q}”`, subtitle: 'Quick chat · Tab', })
   results.push({ id: `web:${q}`, kind: 'web', title: `Search the web for “${q}”`, subtitle: 'Opens your browser', })
   return results
 }

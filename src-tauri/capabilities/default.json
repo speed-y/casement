@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "What Casement's own pages may use",
-  "windows": ["bar", "launcher", "switcher", "settings"],
-  "permissions": ["core:default"]
+  "windows": ["bar", "launcher", "switcher", "settings", "chat"],
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
 }

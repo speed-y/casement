@@ -19,6 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Debug, Clone)]
 pub enum HostEvent {
     Launcher,
+    Chat,
     Switcher { kind: &'static str, delta: i32, key: Option<String> },
     Fullscreen(bool),
 }
@@ -142,6 +143,12 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
             }
         }
         return pass();
+    }
+
+    // Win+Alt+Space opens the quick chat.
+    if vk == 0x20 && WIN_DOWN.load(Ordering::SeqCst) && ALT_DOWN.load(Ordering::SeqCst) {
+        if down { ALT_USED.store(true, Ordering::SeqCst); emit(HostEvent::Chat); }
+        return LRESULT(1);
     }
 
     if SWITCHER_ON.load(Ordering::SeqCst) && ALT_DOWN.load(Ordering::SeqCst) && vk == VK_TAB {

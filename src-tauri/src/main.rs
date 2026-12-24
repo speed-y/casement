@@ -316,6 +316,7 @@ fn set_bar_covered(on: bool) {
     if let Some(bar) = win("bar") {
         let _ = bar.set_always_on_top(!on);
         if on {
+            util::place_behind_foreground(hwnd(&bar));
             let _ = bar.set_ignore_cursor_events(true);
             // Close whatever was open: the pointer is no longer over the bar.
             let _ = app().emit_to("bar", "pointer-out", ());

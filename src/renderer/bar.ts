@@ -463,6 +463,7 @@ function quickPopover(): HTMLElement {
   vol.addEventListener('pointerdown', () => { sliding = true })
   // The drag can end anywhere, even outside the bar.
   window.addEventListener('pointerup', () => { sliding = false }, { once: true, capture: true })
+  window.addEventListener('blur', () => { sliding = false }, { once: true })
   const tile = (ico: string, label: string, fn: () => void, on?: boolean) => h('button', { class: `tile ${on ? 'on' : ''}`, onclick: fn, html: `${icon(ico, 18)}<span>${label}</span>` })
   const uri = (u: string) => () => bridge().invoke('openUri', { uri: u })
   // A switch flips the setting itself; where this PC lacks it, the tile opens its Settings page.
@@ -608,7 +609,8 @@ function setPop(kind: string | null, anchor: HTMLElement | null) {
       flashOpening(popover)
       reportHits()
     } else {
-      if (sliding || (popover.contains(document.activeElement) && document.hasFocus())) return
+      // Only typing keeps it open; a clicked tile or button keeps focus too, and must not.
+      if (sliding || (popover.contains(document.activeElement) && document.activeElement!.matches('input:not([type=range]), textarea') && document.hasFocus())) return
       popKind = null
       popAnchor = null
       popover.classList.remove('open')

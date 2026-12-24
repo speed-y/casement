@@ -69,6 +69,14 @@ pub fn foreground_covers(left: i32, top: i32, right: i32, bottom: i32) -> bool {
     }
 }
 
+/// Puts a window directly behind the one in front, so a full-screen app that is not topmost covers it.
+pub fn place_behind_foreground(h: HWND) {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg != h { let _ = SetWindowPos(h, Some(fg), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+    }
+}
+
 /// The window in front, as the string handle the rest of Casement uses.
 pub fn foreground() -> String { hwnd_str(unsafe { GetForegroundWindow() }) }
 

@@ -24,10 +24,36 @@ pub fn set_radio(wifi: bool, on: bool) {
     if let Ok(op) = r.SetStateAsync(if on { RadioState::On } else { RadioState::Off }) { let _ = op.get(); }
 }
 
-// Windows keeps Night light's on/off switch in this undocumented blob. Byte 18 is 0x15 when it is on,
-// 0x13 when off, and "on" carries two extra bytes (0x10 0x00) at offset 23. Bumping the timestamp in
-// bytes 10..15 makes Windows notice the change.
+// Windows keeps Night light's on/off switch in this undocumented blob (format seen on Windows 11):
+//   43 42 01 00 0A 02 01 00 | 2A 06 <Unix time, varint> | 2A 2B 0E <length> 43 42 01 00
+//   [10 00 only when on] D0 0A 02 C6 14 <FILETIME, varint> 00 00 00 00
+// Byte 18 is the length, 0x15 when on and 0x13 when off. A PC where Night light was never used holds
+// the short form 43 42 01 00 0A 02 01 00 2A 2A 00 00 00, which reads as off.
 const NIGHT_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate";
+const HEADER: [u8; 8] = [0x43, 0x42, 0x01, 0x00, 0x0A, 0x02, 0x01, 0x00];
+
+fn varint(mut v: u64) -> Vec<u8> {
+    let mut out = vec![];
+    loop {
+        let b = (v & 0x7f) as u8;
+        v >>= 7;
+        if v == 0 { out.push(b); return out; }
+        out.push(b | 0x80);
+    }
+}
+
+fn unix_now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+
+/// The blob Windows writes for "off", for a PC that has only the never-used short form.
+fn off_blob() -> Vec<u8> {
+    let mut d = HEADER.to_vec();
+    d.extend([0x2A, 0x06]);
+    d.extend(varint(unix_now()));
+    d.extend([0x2A, 0x2B, 0x0E, 0x13, 0x43, 0x42, 0x01, 0x00, 0xD0, 0x0A, 0x02, 0xC6, 0x14]);
+    d.extend(varint((unix_now() + 11_644_473_600) * 10_000_000));
+    d.extend([0, 0, 0, 0]);
+    d
+}
 
 fn night_data() -> Option<Vec<u8>> {
     let (key, name) = (HSTRING::from(NIGHT_KEY), HSTRING::from("Data"));
@@ -37,7 +63,9 @@ fn night_data() -> Option<Vec<u8>> {
         let mut data = vec![0u8; len as usize];
         RegGetValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()), RRF_RT_REG_BINARY, None, Some(data.as_mut_ptr().cast()), Some(&mut len)).ok().ok()?;
         data.truncate(len as usize);
-        (data.len() > 25).then_some(data)
+        if data.starts_with(&HEADER) && data.get(8..10) == Some(&[0x2A, 0x2A]) { return Some(off_blob()); }
+        // The full form: header, then the Unix time as a 5-byte varint, then the payload.
+        (data.starts_with(&HEADER) && data.len() > 25 && data[8..10] == [0x2A, 0x06] && matches!(data[18], 0x13 | 0x15)).then_some(data)
     }
 }
 
@@ -55,7 +83,9 @@ pub fn set_night_light(on: bool) {
         data[18] = 0x13;
         data.drain(23..25);
     }
-    if let Some(b) = data[10..15].iter_mut().find(|b| **b != 0xff) { *b += 1; }
+    // A newer time stamp is what makes Windows apply the change.
+    let now = varint(unix_now());
+    if now.len() == 5 { data[10..15].copy_from_slice(&now); }
     let (key, name) = (HSTRING::from(NIGHT_KEY), HSTRING::from("Data"));
     unsafe {
         let _ = RegSetKeyValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()), REG_BINARY.0, Some(data.as_ptr().cast()), data.len() as u32);

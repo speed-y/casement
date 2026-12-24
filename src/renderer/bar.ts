@@ -64,8 +64,7 @@ function patch(container: HTMLElement, nodes: HTMLElement[]) {
       old.replaceWith(n)
     } else {
       n.classList.add('enter')
-      // WebView2 shows the bar a moment after its first frames, so the opening entrance waits for that.
-      n.style.animationDelay = `${(performance.now() < 5000 ? 700 : 0) + i * 45}ms`
+      n.style.animationDelay = `${i * 45}ms`
       container.append(n)
     }
   })
@@ -286,6 +285,8 @@ const addInput = h('input', { class: 'add', placeholder: 'Add to today: Dentist 
 addInput.addEventListener('mousedown', () => { bridge().invoke('barKeyboard', { on: true }).then(() => addInput.focus()) })
 // Once typing ends, the panel closes if the pointer has already left it.
 addInput.addEventListener('blur', () => { bridge().invoke('barKeyboard', { on: false }); track(lastX, lastY) })
+// Emptying the field counts as done typing, so the panel can close if the pointer already left.
+addInput.addEventListener('input', () => { if (!addInput.value.trim()) track(lastX, lastY) })
 addInput.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || !addInput.value.trim()) return
   const text = addInput.value.trim()
@@ -595,6 +596,22 @@ function render() {
 }
 
 initGlass()
+// WebView2 renders the bar a while before Windows first shows it, so the islands wait, paused at
+// their first frame, until the page is visible and frames arrive at a steady rate.
+root.classList.add('booting')
+function startIntro() {
+  if (document.visibilityState !== 'visible') return document.addEventListener('visibilitychange', startIntro, { once: true })
+  let last = 0, steady = 0
+  const frame = (t: number) => {
+    steady = last && t - last < 40 ? steady + 1 : 0
+    last = t
+    if (steady >= 10) root.classList.remove('booting')
+    else requestAnimationFrame(frame)
+  }
+  requestAnimationFrame(frame)
+}
+startIntro()
+
 bridge().on('state', (next: AppState) => { s = next; render() })
 bridge().invoke<AppState>('getState').then((st) => { if (st) { s = st; render() } })
 

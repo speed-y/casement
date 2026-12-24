@@ -1,4 +1,4 @@
-export type WidgetId = 'system' | 'memory' | 'battery' | 'clock' | 'weather' | 'apps' | 'worldclock' | 'quick' | 'launcher'
+export type WidgetId = string
 
 export interface Settings {
   position: 'top' | 'bottom'
@@ -12,6 +12,13 @@ export interface Settings {
   lyrics: boolean
   left: WidgetId[]
   right: WidgetId[]
+  notificationsInPill: boolean
+  codesInPill: boolean
+  /** Options for each widget, such as the coin a price widget shows. */
+  widgets: Record<string, Record<string, string>>
+  googleClientId: string
+  googleClientSecret: string
+  microsoftClientId: string
 }
 
 export interface WindowInfo {
@@ -42,11 +49,28 @@ export interface LyricLine {
 
 export interface Weather {
   place: string
+  lat: number
+  lon: number
   temperature: number
   code: number
   high: number
   low: number
   daily: { date: string; code: number; high: number; low: number }[]
+  hourly: { time: string; temp: number; code: number; rain: number }[]
+  feelsLike: number
+  humidity: number
+  wind: number
+  windDirection: number
+  pressure: number
+  visibility: number
+  uv: number
+  isDay: number
+  sunrise: string
+  sunset: string
+  daylight: number
+  rainChance: number
+  uvMax: number
+  air: { european_aqi?: number; us_aqi?: number; pm2_5?: number; pm10?: number; birch_pollen?: number; grass_pollen?: number; ragweed_pollen?: number } | null
 }
 
 export interface CalEvent {
@@ -82,7 +106,10 @@ export interface AppState {
   windows: WindowInfo[]
   media: Media | null
   lyrics: LyricLine[]
-  system: { cpu: number; memory: number; memoryUsedGB: number; cpuHistory: number[] }
+  system: {
+    cpu: number; memory: number; memoryUsedGB: number; cpuHistory: number[]
+    disks: { name: string; usedGb: number; totalGb: number }[]; netDown: number; netUp: number; uptime: number; processes: number
+  }
   battery: { present: boolean; percent: number; charging: boolean }
   volume: { level: number; muted: boolean }
   weather: Weather | null
@@ -92,6 +119,13 @@ export interface AppState {
   stash: string[]
   palette: Palette
   toast: { text: string; at: number } | null
+  /** A sign-in code found in a notification. */
+  code: { value: string; app: string; at: number } | null
+  /** The latest notification, shown briefly in the pill. */
+  notice: { app: string; title: string; body: string; at: number } | null
+  accounts: { google?: boolean; microsoft?: boolean; notifications?: boolean }
+  /** Names of saved widget keys, never their values. */
+  secrets: string[]
 }
 
 export interface LauncherResult {
@@ -122,4 +156,10 @@ export const defaultSettings: Settings = {
   lyrics: true,
   left: ['system', 'memory', 'clock', 'weather'],
   right: ['apps', 'quick', 'battery', 'worldclock'],
+  notificationsInPill: true,
+  codesInPill: true,
+  widgets: {},
+  googleClientId: '',
+  googleClientSecret: '',
+  microsoftClientId: '',
 }

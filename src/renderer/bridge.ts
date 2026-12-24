@@ -1,10 +1,10 @@
 import type { AppState } from '../shared/types'
 
+export type Channel = 'state' | 'switcher' | 'thumbs' | 'launcher' | 'pointer-out' | 'filedrop'
+
 export interface Bridge {
   invoke<T = unknown>(cmd: string, args?: unknown): Promise<T>
-  on(channel: 'state' | 'switcher' | 'launcher', cb: (data: any) => void): void
-  startDrag(path: string): void
-  pathForFile(file: File): string
+  on(channel: Channel, cb: (data: any) => void): void
 }
 
 declare global {

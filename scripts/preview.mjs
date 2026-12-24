@@ -10,7 +10,7 @@ createServer(async (req, res) => {
   const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '')
   try {
     const body = await readFile(join('dist', path))
-    res.writeHead(200, { 'content-type': types[extname(path)] ?? 'application/octet-stream' })
+    res.writeHead(200, { 'content-type': types[extname(path)] ?? 'application/octet-stream', 'cache-control': 'no-store' })
     res.end(body)
   } catch {
     res.writeHead(404).end('not found')

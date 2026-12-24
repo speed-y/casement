@@ -2,7 +2,6 @@
 <html>
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
   <link rel="stylesheet" href="styles.css">
   <style>
     html, body { background: #111216; }
@@ -19,7 +18,7 @@
     select, textarea { color: inherit; }
     .item > label { white-space: nowrap; }
     .item small { white-space: normal; }
-    input[type=text], select, textarea { background: #24252c; border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; outline: 0; min-width: 200px; }
+    input[type=text], input[type=password], select, textarea { background: #24252c; border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; outline: 0; min-width: 200px; }
     textarea { width: 100%; min-height: 70px; resize: vertical; font-size: 12px; }
     input:focus, select:focus, textarea:focus { border-color: var(--accent); }
     input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
@@ -27,11 +26,31 @@
     .widgets label { display: inline-flex; gap: 6px; align-items: center; background: #24252c; padding: 5px 10px; border-radius: 8px; font-weight: 500; font-size: 12px; }
     .about { color: var(--dim); line-height: 1.6; font-size: 12px; padding: 14px 16px; }
     .about a { color: var(--accent); }
+    .about.error { color: #ff8a7a; }
+    .lede.small { font-size: 12px; margin: -2px 0 12px; }
+    h3 { font-size: 13px; margin: 18px 0 8px; font-weight: 650; }
+    .widget { padding: 10px 16px; border-top: 1px solid var(--line); }
+    .widget:first-child { border-top: 0; }
+    .widget.on { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+    .wtop { display: flex; align-items: center; gap: 12px; }
+    .wname { flex: 1; min-width: 0; }
+    .wname b { font-weight: 600; }
+    .wname small { display: block; color: var(--dim); margin-top: 2px; }
+    .wtop select { min-width: 92px; }
+    .wopts { margin-top: 8px; border-radius: 12px; background: #15161b; }
+    .link { color: var(--accent); font-weight: 600; cursor: pointer; }
+    .btn { background: #2a2b33; border-radius: 9px; padding: 7px 14px; font-weight: 600; cursor: pointer; }
+    .btn.primary { background: var(--accent); color: #111; }
+    .btn[disabled] { opacity: 0.7; }
+    details summary { cursor: pointer; font-weight: 600; }
+    details summary small { display: block; color: var(--dim); font-weight: 400; margin-top: 2px; }
+    .stack { display: flex; flex-direction: column; }
   </style>
   <title>Casement settings</title>
 </head>
 <body>
   <div id="app"></div>
+  <script src="tauri.js"></script>
   <script src="mock.js"></script>
   <script src="settings.js"></script>
 </body>

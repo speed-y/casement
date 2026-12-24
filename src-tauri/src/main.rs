@@ -1,0 +1,691 @@
+#![windows_subsystem = "windows"]
+//! Casement: a bar, a launcher and a window switcher for Windows 11.
+//!
+//! One process. Background threads watch Windows (windows, media, system, wallpaper, notifications)
+//! and the internet (weather, calendars, lyrics), and keep one state that is pushed to the four pages:
+//! the bar, the launcher, the switcher and settings. The pages call back through the `call` command.
+
+mod native;
+mod oauth;
+mod secrets;
+mod services;
+
+use casement_core::palette;
+use native::host::{self, HostEvent};
+use native::{desktop, media, shell, system, util};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_autostart::ManagerExt;
+use windows::Win32::Foundation::HWND;
+
+const BAR_HEIGHT: f64 = 44.0;
+const PANEL_ROOM: f64 = 520.0;
+
+const DEFAULT_SETTINGS: &str = r#"{
+  "position": "top", "hideTaskbar": true, "launchAtLogin": false, "city": "", "units": "celsius", "clock24h": true,
+  "worldClock": { "label": "Tokyo", "timeZone": "Asia/Tokyo" }, "calendars": [], "lyrics": true,
+  "notificationsInPill": true, "codesInPill": true,
+  "left": ["system", "memory", "clock", "weather"], "right": ["apps", "quick", "battery", "worldclock"],
+  "widgets": {}, "googleClientId": "", "googleClientSecret": "", "microsoftClientId": ""
+}"#;
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct AppState {
+    settings: Value,
+    windows: Vec<shell::WindowInfo>,
+    media: Value,
+    lyrics: Value,
+    system: Value,
+    battery: Value,
+    volume: Value,
+    weather: Value,
+    events: Vec<Value>,
+    todos: Value,
+    timer: Value,
+    stash: Value,
+    palette: palette::Palette,
+    toast: Value,
+    code: Value,
+    notice: Value,
+    accounts: Value,
+    secrets: Vec<String>,
+}
+
+static APP: OnceLock<AppHandle> = OnceLock::new();
+static STATE: OnceLock<Mutex<AppState>> = OnceLock::new();
+static SAVED: OnceLock<Mutex<Value>> = OnceLock::new();
+static DIRTY: AtomicBool = AtomicBool::new(false);
+static REMOTE_EVENTS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
+static HIT_RECTS: Mutex<Vec<[f64; 4]>> = Mutex::new(Vec::new());
+static MEDIA: OnceLock<Mutex<Option<media::Watcher>>> = OnceLock::new();
+static SWITCHER_OPEN: AtomicBool = AtomicBool::new(false);
+static BAR_HIDDEN: AtomicBool = AtomicBool::new(false);
+
+fn app() -> &'static AppHandle {
+    APP.get().unwrap()
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+fn with_state<R>(f: impl FnOnce(&mut AppState) -> R) -> R {
+    let r = f(&mut STATE.get().unwrap().lock().unwrap());
+    DIRTY.store(true, Ordering::SeqCst);
+    r
+}
+
+fn read_state<R>(f: impl FnOnce(&AppState) -> R) -> R {
+    f(&STATE.get().unwrap().lock().unwrap())
+}
+
+fn setting(key: &str) -> Value {
+    read_state(|s| s.settings[key].clone())
+}
+
+// ---------- Saved data ----------
+
+fn data_dir() -> PathBuf {
+    let dir = app().path().app_data_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn load_saved() -> Value {
+    let mut saved: Value = std::fs::read(data_dir().join("casement.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(json!({}));
+    let mut settings: Value = serde_json::from_str(DEFAULT_SETTINGS).unwrap();
+    if let (Some(dst), Some(src)) = (settings.as_object_mut(), saved["settings"].as_object()) {
+        for (k, v) in src { dst.insert(k.clone(), v.clone()); }
+    }
+    saved["settings"] = settings;
+    for key in ["todos", "localEvents", "stash"] {
+        if !saved[key].is_array() { saved[key] = json!([]); }
+    }
+    saved
+}
+
+fn persist() {
+    let (settings, todos, stash) = read_state(|s| (s.settings.clone(), s.todos.clone(), s.stash.clone()));
+    let mut saved = SAVED.get().unwrap().lock().unwrap();
+    saved["settings"] = settings;
+    saved["todos"] = todos;
+    saved["stash"] = stash;
+    let _ = std::fs::write(data_dir().join("casement.json"), serde_json::to_vec_pretty(&*saved).unwrap_or_default());
+}
+
+fn refresh_events() {
+    let cutoff = now_ms() - 86_400_000;
+    let local: Vec<Value> = SAVED.get().unwrap().lock().unwrap()["localEvents"].as_array().cloned().unwrap_or_default().into_iter().filter(|e| e["end"].as_i64().unwrap_or(0) > cutoff).collect();
+    let mut all = local;
+    all.extend(REMOTE_EVENTS.lock().unwrap().iter().cloned());
+    all.sort_by_key(|e| e["start"].as_i64().unwrap_or(0));
+    with_state(|s| s.events = all);
+}
+
+fn toast(text: &str) {
+    with_state(|s| s.toast = json!({ "text": text, "at": now_ms() }));
+}
+
+// ---------- Windows of our own ----------
+
+fn win(label: &str) -> Option<WebviewWindow> {
+    app().get_webview_window(label)
+}
+
+fn hwnd(w: &WebviewWindow) -> HWND {
+    HWND(w.hwnd().map(|h| h.0 as *mut _).unwrap_or(std::ptr::null_mut()))
+}
+
+fn page(label: &str, file: &str) -> WebviewWindowBuilder<'static, tauri::Wry, AppHandle> {
+    WebviewWindowBuilder::new(app(), label, WebviewUrl::App(format!("renderer/{file}").into()))
+}
+
+fn place_bar() {
+    let Some(bar) = win("bar") else { return };
+    let Ok(Some(mon)) = bar.primary_monitor() else { return };
+    let scale = mon.scale_factor();
+    let (pos, size) = (mon.position(), mon.size());
+    let h = ((BAR_HEIGHT + PANEL_ROOM) * scale).round() as u32;
+    let bottom = setting("position") == "bottom";
+    let y = if bottom { pos.y + size.height as i32 - h as i32 } else { pos.y };
+    let _ = bar.set_size(PhysicalSize::new(size.width, h));
+    let _ = bar.set_position(PhysicalPosition::new(pos.x, y));
+    if !smoke() { host::set_appbar(bottom, (BAR_HEIGHT * scale).round() as i32); }
+}
+
+fn create_windows() {
+    let bar = page("bar", "bar.html").transparent(true).decorations(false).always_on_top(true).skip_taskbar(true).shadow(false).resizable(false).focused(false).visible(false).build().expect("bar window");
+    let _ = bar.set_ignore_cursor_events(true);
+    place_bar();
+    util::show_inactive(hwnd(&bar), false);
+
+    let launcher = page("launcher", "launcher.html").inner_size(680.0, 520.0).transparent(true).decorations(false).always_on_top(true).skip_taskbar(true).shadow(false).resizable(false).visible(false).build().expect("launcher window");
+    let l = launcher.clone();
+    launcher.on_window_event(move |e| if let WindowEvent::Focused(false) = e { let _ = l.hide(); });
+
+    page("switcher", "switcher.html").transparent(true).decorations(false).always_on_top(true).skip_taskbar(true).shadow(false).resizable(false).focused(false).visible(false).build().expect("switcher window");
+}
+
+fn open_settings() {
+    if let Some(w) = win("settings") {
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    let _ = page("settings", "settings.html").title("Casement settings").inner_size(640.0, 800.0).build();
+}
+
+fn toggle_launcher() {
+    let Some(l) = win("launcher") else { return };
+    if l.is_visible().unwrap_or(false) { let _ = l.hide(); return; }
+    if let Ok(Some(mon)) = l.primary_monitor() {
+        let scale = mon.scale_factor();
+        let (pos, size) = (mon.position(), mon.size());
+        let w = (680.0 * scale) as i32;
+        let _ = l.set_position(PhysicalPosition::new(pos.x + (size.width as i32 - w) / 2, pos.y + (size.height as f64 * 0.16) as i32));
+    }
+    let _ = l.show();
+    util::focus(hwnd(&l));
+    let _ = app().emit_to("launcher", "launcher", json!({ "open": true }));
+}
+
+fn open_switcher(delta: i32) {
+    let Some(sw) = win("switcher") else { return };
+    if let Ok(Some(mon)) = sw.primary_monitor() {
+        let _ = sw.set_position(*mon.position());
+        let _ = sw.set_size(*mon.size());
+    }
+    SWITCHER_OPEN.store(true, Ordering::SeqCst);
+    let windows = read_state(|s| s.windows.clone());
+    let _ = app().emit_to("switcher", "switcher", json!({ "type": "open", "delta": delta, "windows": windows }));
+    util::show_inactive(hwnd(&sw), true);
+    std::thread::spawn(move || {
+        let thumbs: HashMap<String, Option<String>> = windows.iter().map(|w| (w.hwnd.clone(), shell::thumbnail(util::hwnd_from(&w.hwnd)))).collect();
+        if SWITCHER_OPEN.load(Ordering::SeqCst) { let _ = app().emit_to("switcher", "thumbs", thumbs); }
+    });
+}
+
+fn close_switcher(target: Option<&str>) {
+    SWITCHER_OPEN.store(false, Ordering::SeqCst);
+    host::end_switcher();
+    if let Some(sw) = win("switcher") { let _ = sw.hide(); }
+    if let Some(h) = target { util::focus(util::hwnd_from(h)); }
+}
+
+fn on_host_event(e: HostEvent) {
+    match e {
+        HostEvent::Launcher => toggle_launcher(),
+        HostEvent::Switcher { kind: "open", delta, .. } => open_switcher(delta),
+        HostEvent::Switcher { kind, delta, key } => {
+            if SWITCHER_OPEN.load(Ordering::SeqCst) { let _ = app().emit_to("switcher", "switcher", json!({ "type": kind, "delta": delta, "key": key })); }
+        }
+        HostEvent::Fullscreen(on) => {
+            BAR_HIDDEN.store(on, Ordering::SeqCst);
+            if let Some(bar) = win("bar") {
+                if on { let _ = bar.hide(); } else { util::show_inactive(hwnd(&bar), false); }
+            }
+        }
+    }
+}
+
+// ---------- Settings that change behaviour ----------
+
+fn apply_settings(prev: &Value) {
+    let next = read_state(|s| s.settings.clone());
+    if next["position"] != prev["position"] { place_bar(); }
+    if next["hideTaskbar"] != prev["hideTaskbar"] { set_taskbar(next["hideTaskbar"].as_bool().unwrap_or(false)); }
+    if next["launchAtLogin"] != prev["launchAtLogin"] {
+        let al = app().autolaunch();
+        let _ = if next["launchAtLogin"].as_bool().unwrap_or(false) { al.enable() } else { al.disable() };
+    }
+    if next["city"] != prev["city"] || next["units"] != prev["units"] { std::thread::spawn(refresh_weather); }
+    if next["calendars"] != prev["calendars"] { std::thread::spawn(refresh_calendars); }
+    if next["lyrics"] != prev["lyrics"] { with_state(|s| s.lyrics = json!([])); }
+}
+
+fn set_taskbar(hide: bool) {
+    if smoke() { return; }
+    if hide {
+        shell::hide_taskbar();
+        // Remember Windows' own taskbar setting, so a later start can restore it even after a crash.
+        SAVED.get().unwrap().lock().unwrap()["taskbarState"] = json!(shell::original_state());
+    } else {
+        shell::restore_taskbar();
+        SAVED.get().unwrap().lock().unwrap()["taskbarState"] = Value::Null;
+    }
+    persist();
+}
+
+fn shutdown() {
+    host::remove_appbar();
+    shell::restore_taskbar();
+}
+
+// ---------- Background work ----------
+
+fn every(period: Duration, mut f: impl FnMut() + Send + 'static) {
+    std::thread::spawn(move || loop {
+        f();
+        std::thread::sleep(period);
+    });
+}
+
+fn refresh_weather() {
+    let (city, units) = read_state(|s| (s.settings["city"].as_str().unwrap_or("").to_string(), s.settings["units"].clone()));
+    let w = services::weather(&city, units == "fahrenheit").unwrap_or(Value::Null);
+    with_state(|s| s.weather = w);
+}
+
+fn refresh_calendars() {
+    let (urls, settings) = read_state(|s| (s.settings["calendars"].as_array().cloned().unwrap_or_default(), s.settings.clone()));
+    let urls: Vec<String> = urls.iter().filter_map(|u| u.as_str().map(String::from)).collect();
+    let mut events = services::ics_calendars(&urls);
+    let clients = oauth::build_clients(&settings);
+    for p in [oauth::Provider::Google, oauth::Provider::Microsoft] {
+        if oauth::connected(p) { events.extend(oauth::events(p, &clients)); }
+    }
+    *REMOTE_EVENTS.lock().unwrap() = events.into_iter().filter_map(|e| serde_json::to_value(e).ok()).collect();
+    refresh_events();
+}
+
+fn accounts() -> Value {
+    json!({
+        "google": oauth::connected(oauth::Provider::Google),
+        "microsoft": oauth::connected(oauth::Provider::Microsoft),
+        "notifications": NOTIFICATIONS_OK.load(Ordering::SeqCst),
+    })
+}
+
+static NOTIFICATIONS_OK: AtomicBool = AtomicBool::new(false);
+
+fn start_background() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    host::start(tx);
+    std::thread::spawn(move || for e in rx { on_host_event(e) });
+
+    every(Duration::from_millis(700), || {
+        let list = shell::windows();
+        let changed = read_state(|s| s.windows != list);
+        if changed { with_state(|s| s.windows = list); }
+    });
+
+    let mut sampler = system::Sampler::default();
+    every(Duration::from_secs(2), move || {
+        let s = sampler.sample();
+        let (level, muted) = system::volume();
+        with_state(|st| {
+            let mut history: Vec<Value> = st.system["cpuHistory"].as_array().cloned().unwrap_or_default();
+            history.push(json!(s.cpu));
+            if history.len() > 24 { history.remove(0); }
+            st.system = json!({
+                "cpu": s.cpu, "memory": s.memory, "memoryUsedGB": s.memory_used_gb, "cpuHistory": history,
+                "disks": s.disks, "netDown": s.net_down, "netUp": s.net_up, "uptime": s.uptime, "processes": s.processes,
+            });
+            st.battery = json!({ "present": s.battery_present, "percent": s.battery_percent, "charging": s.charging });
+            st.volume = json!({ "level": level, "muted": muted });
+        });
+    });
+
+    let _ = MEDIA.set(Mutex::new(None));
+    let mut last_track = String::new();
+    every(Duration::from_secs(1), move || {
+        let mut guard = MEDIA.get().unwrap().lock().unwrap();
+        let watcher = guard.get_or_insert_with(media::Watcher::new);
+        let m = watcher.read();
+        drop(guard);
+        let track = m.as_ref().map(|m| format!("{}\u{1}{}", m.artist, m.title)).unwrap_or_default();
+        let value = m.as_ref().map(|m| { let mut v = serde_json::to_value(m).unwrap(); v["updatedAt"] = json!(now_ms()); v }).unwrap_or(Value::Null);
+        with_state(|s| s.media = value);
+        if track != last_track {
+            last_track = track;
+            with_state(|s| s.lyrics = json!([]));
+            if let Some(m) = m.filter(|_| setting("lyrics") != false) {
+                std::thread::spawn(move || {
+                    let lines = services::lyrics(&m.artist, &m.title, &m.album, m.duration);
+                    with_state(|s| if s.media["title"] == m.title.as_str() { s.lyrics = serde_json::to_value(lines).unwrap() });
+                });
+            }
+        }
+    });
+
+    let mut wallpaper = String::new();
+    every(Duration::from_secs(4), move || {
+        let key = desktop::wallpaper_key();
+        if key == wallpaper { return; }
+        wallpaper = key;
+        let p = palette::extract(&desktop::wallpaper_pixels());
+        with_state(|s| s.palette = p);
+    });
+
+    let mut notes = desktop::Notifications::open();
+    NOTIFICATIONS_OK.store(notes.available(), Ordering::SeqCst);
+    every(Duration::from_secs(2), move || {
+        for t in notes.poll() {
+            let (codes, notices) = read_state(|s| (s.settings["codesInPill"] != false, s.settings["notificationsInPill"] != false));
+            if let (Some(code), true) = (&t.code, codes) {
+                with_state(|s| s.code = json!({ "value": code, "app": t.app, "at": now_ms() }));
+            } else if notices {
+                with_state(|s| s.notice = json!({ "app": t.app, "title": t.title, "body": t.body, "at": now_ms() }));
+            }
+        }
+    });
+
+    every(Duration::from_secs(20 * 60), refresh_weather);
+    every(Duration::from_secs(15 * 60), refresh_calendars);
+
+    every(Duration::from_secs(1), || {
+        let timer = read_state(|s| s.timer.clone());
+        if timer.is_null() { return; }
+        let now = now_ms();
+        match timer["finishedAt"].as_i64() {
+            None if now >= timer["endsAt"].as_i64().unwrap_or(i64::MAX) => with_state(|s| s.timer["finishedAt"] = json!(now)),
+            Some(at) if now - at > 15_000 => with_state(|s| s.timer = Value::Null),
+            _ => {}
+        }
+    });
+
+    // Explorer shows its taskbar again after it restarts or the Start menu opens.
+    every(Duration::from_millis(1500), || {
+        if shell::taskbar_hidden_wanted() { shell::hide_taskbar(); }
+    });
+
+    every(Duration::from_millis(50), || {
+        if !DIRTY.swap(false, Ordering::SeqCst) { return; }
+        let s = read_state(|s| s.clone());
+        let _ = app().emit("state", s);
+    });
+
+    start_hit_testing();
+}
+
+/// The bar window is taller than the bar so panels can unfold. Clicks pass through it except over
+/// what the page reports as solid (islands, the pill, open panels), checked against the cursor here.
+fn start_hit_testing() {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut inside = false;
+    every(Duration::from_millis(33), move || {
+        let Some(bar) = win("bar") else { return };
+        if BAR_HIDDEN.load(Ordering::SeqCst) { return; }
+        let mut pt = POINT::default();
+        if unsafe { GetCursorPos(&mut pt) }.is_err() { return; }
+        let (Ok(origin), Ok(scale)) = (bar.outer_position(), bar.scale_factor()) else { return };
+        let (x, y) = ((pt.x - origin.x) as f64 / scale, (pt.y - origin.y) as f64 / scale);
+        let now = HIT_RECTS.lock().unwrap().iter().any(|r| x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]);
+        if now != inside {
+            inside = now;
+            let _ = bar.set_ignore_cursor_events(!now);
+            if !now { let _ = app().emit_to("bar", "pointer-out", ()); }
+        }
+    });
+}
+
+// ---------- Commands from the pages ----------
+
+fn arg<'a>(a: &'a Value, k: &str) -> &'a Value {
+    &a[k]
+}
+
+fn s(a: &Value, k: &str) -> String {
+    a[k].as_str().unwrap_or("").to_string()
+}
+
+#[tauri::command(async)]
+fn call(cmd: String, args: Value) -> Result<Value, String> {
+    let a = &args;
+    let ok = Ok(Value::Null);
+    match cmd.as_str() {
+        "getState" => Ok(serde_json::to_value(read_state(|s| s.clone())).unwrap()),
+        "hitRects" => {
+            *HIT_RECTS.lock().unwrap() = serde_json::from_value(arg(a, "rects").clone()).unwrap_or_default();
+            ok
+        }
+        "focusWindow" => {
+            let h = s(a, "hwnd");
+            let active = read_state(|st| st.windows.iter().any(|w| w.hwnd == h && w.active));
+            if active { unsafe { let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(util::hwnd_from(&h), windows::Win32::UI::WindowsAndMessaging::SW_MINIMIZE); } } else { util::focus(util::hwnd_from(&h)); }
+            ok
+        }
+        "focus" => { util::focus(util::hwnd_from(&s(a, "hwnd"))); ok }
+        "media" => {
+            if let Some(w) = MEDIA.get().and_then(|m| m.lock().ok()).as_ref().and_then(|g| g.as_ref().map(|w| { w.control(&s(a, "action")); })) { let _ = w; }
+            ok
+        }
+        "volume" => {
+            system::set_volume(a["level"].as_f64(), a["muted"].as_bool());
+            let (level, muted) = system::volume();
+            with_state(|st| st.volume = json!({ "level": level, "muted": muted }));
+            ok
+        }
+        "timerStart" => {
+            let secs = a["seconds"].as_f64().unwrap_or(60.0);
+            let label = a["label"].as_str().unwrap_or("Timer").to_string();
+            with_state(|st| st.timer = json!({ "label": label, "duration": secs, "endsAt": now_ms() + (secs * 1000.0) as i64 }));
+            ok
+        }
+        "timerCancel" => { with_state(|st| st.timer = Value::Null); ok }
+        "todoAdd" => {
+            let text = s(a, "text");
+            with_state(|st| st.todos.as_array_mut().unwrap().push(json!({ "id": now_ms().to_string(), "text": text, "done": false })));
+            persist();
+            toast("Added to your to-dos");
+            ok
+        }
+        "todoToggle" | "todoRemove" => {
+            let id = s(a, "id");
+            with_state(|st| {
+                let todos = st.todos.as_array_mut().unwrap();
+                if cmd == "todoRemove" { todos.retain(|t| t["id"] != id.as_str()); }
+                else if let Some(t) = todos.iter_mut().find(|t| t["id"] == id.as_str()) { t["done"] = json!(!t["done"].as_bool().unwrap_or(false)); }
+            });
+            persist();
+            ok
+        }
+        "eventAdd" => {
+            let (title, start) = (s(a, "title"), a["start"].as_i64().unwrap_or(0));
+            SAVED.get().unwrap().lock().unwrap()["localEvents"].as_array_mut().unwrap().push(json!({ "id": format!("local-{}", now_ms()), "title": title, "start": start, "end": start + 3_600_000, "allDay": false, "source": "local" }));
+            persist();
+            refresh_events();
+            toast(&format!("Added {title}"));
+            ok
+        }
+        "stashAdd" => {
+            let paths: Vec<Value> = a["paths"].as_array().cloned().unwrap_or_default();
+            with_state(|st| { let list = st.stash.as_array_mut().unwrap(); for p in paths { if !list.contains(&p) { list.push(p); } } });
+            persist();
+            ok
+        }
+        "stashRemove" => { let p = s(a, "path"); with_state(|st| st.stash.as_array_mut().unwrap().retain(|x| x != p.as_str())); persist(); ok }
+        "stashOpen" => { util::open(&s(a, "path")); ok }
+        "stashReveal" => { util::reveal(&s(a, "path")); ok }
+        "settingsSet" => {
+            let prev = read_state(|st| st.settings.clone());
+            with_state(|st| if let (Some(dst), Some(src)) = (st.settings.as_object_mut(), a["patch"].as_object()) { for (k, v) in src { dst.insert(k.clone(), v.clone()); } });
+            persist();
+            apply_settings(&prev);
+            ok
+        }
+        "secretSet" => {
+            secrets::set(&s(a, "name"), a["value"].as_str());
+            with_state(|st| st.secrets = secrets::names());
+            ok
+        }
+        "accountConnect" => {
+            let p = oauth::Provider::parse(&s(a, "provider")).ok_or("unknown provider")?;
+            let clients = oauth::build_clients(&setting_all());
+            oauth::connect(p, &clients)?;
+            with_state(|st| st.accounts = accounts());
+            std::thread::spawn(refresh_calendars);
+            ok
+        }
+        "accountDisconnect" => {
+            if let Some(p) = oauth::Provider::parse(&s(a, "provider")) { oauth::disconnect(p); }
+            with_state(|st| st.accounts = accounts());
+            std::thread::spawn(refresh_calendars);
+            ok
+        }
+        "httpGet" => {
+            let headers: HashMap<String, String> = serde_json::from_value(a["headers"].clone()).unwrap_or_default();
+            Ok(services::http_get(&s(a, "url"), &headers, secrets::get))
+        }
+        "ping" => Ok(json!(services::ping(&s(a, "host")))),
+        "copy" => { let text = s(a, "text"); if util::copy_text(&text) { toast(&format!("Copied {text}")); } ok }
+        "codeCopy" => {
+            let code = read_state(|st| st.code["value"].as_str().unwrap_or("").to_string());
+            if !code.is_empty() && util::copy_text(&code) { with_state(|st| st.code = Value::Null); toast(&format!("Copied {code}")); }
+            ok
+        }
+        "dismiss" => { with_state(|st| { st.code = Value::Null; st.notice = Value::Null; }); ok }
+        "openSettings" => { run_main(open_settings); ok }
+        "openLauncher" => { run_main(toggle_launcher); ok }
+        "launcherHide" => { if let Some(l) = win("launcher") { let _ = l.hide(); } ok }
+        "openUri" => { util::open(&s(a, "uri")); ok }
+        "lock" => { unsafe { let _ = windows::Win32::System::Shutdown::LockWorkStation(); } ok }
+        "apps" => Ok(serde_json::to_value(std::thread::spawn(shell::apps).join().unwrap_or_default()).unwrap()),
+        "launch" => { shell::launch(&s(a, "path")); ok }
+        "switcherPick" => { close_switcher(a["hwnd"].as_str()); ok }
+        "closeWindow" => {
+            unsafe { let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(util::hwnd_from(&s(a, "hwnd"))), windows::Win32::UI::WindowsAndMessaging::WM_CLOSE, Default::default(), Default::default()); }
+            ok
+        }
+        "quit" => { shutdown(); app().exit(0); ok }
+        _ => Err(format!("unknown command {cmd}")),
+    }
+}
+
+fn setting_all() -> Value {
+    read_state(|s| s.settings.clone())
+}
+
+fn run_main(f: fn()) {
+    let _ = app().run_on_main_thread(f);
+}
+
+// ---------- Start ----------
+
+fn smoke() -> bool {
+    std::env::args().any(|a| a == "--smoke")
+}
+
+/// `--smoke <file>`: run for a while without touching the taskbar or keyboard, write what Casement
+/// saw to the file, and quit. CI uses it to check the Windows parts work on a real Windows machine.
+fn run_smoke() {
+    let out = std::env::args().skip_while(|a| a != "--smoke").nth(1).unwrap_or_else(|| "smoke.json".into());
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(10));
+        let apps = std::thread::spawn(shell::apps).join().unwrap_or_default();
+        let report = read_state(|s| json!({
+            "windows": s.windows.len(),
+            "windowTitles": s.windows.iter().map(|w| w.title.clone()).collect::<Vec<_>>(),
+            "windowIcons": s.windows.iter().filter(|w| w.icon.is_some()).count(),
+            "apps": apps.len(),
+            "appIcons": apps.iter().filter(|a| a.icon.is_some()).count(),
+            "system": s.system, "battery": s.battery, "volume": s.volume,
+            "palette": s.palette, "weather": s.weather["place"], "media": s.media["title"],
+            "notifications": s.accounts["notifications"],
+        }));
+        let _ = std::fs::write(&out, serde_json::to_vec_pretty(&report).unwrap_or_default());
+        shutdown();
+        std::process::exit(0);
+    });
+}
+
+fn main() {
+    std::panic::set_hook(Box::new(|info| {
+        shutdown();
+        eprintln!("{info}");
+    }));
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|_, _, _| toggle_launcher()))
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
+        .invoke_handler(tauri::generate_handler![call])
+        .setup(|a| {
+            let _ = APP.set(a.handle().clone());
+            secrets::init(data_dir());
+            let saved = load_saved();
+            let settings = saved["settings"].clone();
+            let _ = STATE.set(Mutex::new(AppState {
+                settings: settings.clone(),
+                windows: vec![],
+                media: Value::Null,
+                lyrics: json!([]),
+                system: json!({ "cpu": 0, "memory": 0, "memoryUsedGB": 0, "cpuHistory": [], "disks": [], "netDown": 0, "netUp": 0, "uptime": 0, "processes": 0 }),
+                battery: json!({ "present": false, "percent": 100, "charging": false }),
+                volume: json!({ "level": 0, "muted": false }),
+                weather: Value::Null,
+                events: vec![],
+                todos: saved["todos"].clone(),
+                timer: Value::Null,
+                stash: saved["stash"].clone(),
+                palette: palette::Palette::default(),
+                toast: Value::Null,
+                code: Value::Null,
+                notice: Value::Null,
+                accounts: json!({}),
+                secrets: secrets::names(),
+            }));
+            // A crash in an earlier run may have left the taskbar hidden: put back Windows' own setting first.
+            if let Some(st) = saved["taskbarState"].as_u64() {
+                shell::seed_original_state(st as u32);
+                shell::restore_taskbar();
+            }
+            let welcomed = saved["welcomed"].as_bool().unwrap_or(false);
+            let _ = SAVED.set(Mutex::new(saved));
+            with_state(|s| s.accounts = accounts());
+
+            create_windows();
+            start_background();
+            refresh_events();
+            std::thread::spawn(refresh_weather);
+            std::thread::spawn(refresh_calendars);
+
+            if smoke() {
+                host::configure(false, false);
+                run_smoke();
+                return Ok(());
+            }
+            if settings["hideTaskbar"].as_bool().unwrap_or(true) { set_taskbar(true); }
+
+            let menu = tauri::menu::MenuBuilder::new(a)
+                .text("launcher", "Open launcher")
+                .text("settings", "Settings")
+                .separator()
+                .text("quit", "Quit Casement")
+                .build()?;
+            tauri::tray::TrayIconBuilder::new()
+                .icon(a.default_window_icon().unwrap().clone())
+                .tooltip("Casement")
+                .menu(&menu)
+                .on_menu_event(|_, e| match e.id().as_ref() {
+                    "launcher" => toggle_launcher(),
+                    "settings" => open_settings(),
+                    "quit" => { shutdown(); app().exit(0); }
+                    _ => {}
+                })
+                .build(a)?;
+
+            if !welcomed {
+                SAVED.get().unwrap().lock().unwrap()["welcomed"] = json!(true);
+                persist();
+                open_settings();
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("Casement failed to start")
+        .run(|_, e| {
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = &e {
+                // Closing the settings window must not quit the bar.
+                if code.is_none() { api.prevent_exit(); }
+            }
+            if let tauri::RunEvent::Exit = e { shutdown(); }
+        });
+}

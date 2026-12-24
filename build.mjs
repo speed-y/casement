@@ -1,27 +1,15 @@
 import { build } from 'esbuild'
 import { cpSync, mkdirSync, readdirSync } from 'node:fs'
 
-const tests = process.argv.includes('--tests')
-
-if (tests) {
+if (process.argv.includes('--tests')) {
   await build({
     entryPoints: readdirSync('test').filter((f) => f.endsWith('.test.ts')).map((f) => `test/${f}`),
-    outdir: 'dist-test',
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    logLevel: 'warning',
+    outdir: 'dist-test', bundle: true, platform: 'node', format: 'cjs', logLevel: 'warning',
   })
 } else {
-  const common = { bundle: true, logLevel: 'warning', sourcemap: false }
-  await build({ ...common, entryPoints: ['src/main/main.ts'], outfile: 'dist/main.js', platform: 'node', format: 'cjs', external: ['electron'] })
-  await build({ ...common, entryPoints: ['src/preload/preload.ts'], outfile: 'dist/preload.js', platform: 'node', format: 'cjs', external: ['electron'] })
   await build({
-    ...common,
-    entryPoints: ['bar', 'launcher', 'switcher', 'settings', 'mock'].map((n) => `src/renderer/${n}.ts`),
-    outdir: 'dist/renderer',
-    platform: 'browser',
-    format: 'iife',
+    entryPoints: ['tauri', 'bar', 'launcher', 'switcher', 'settings', 'mock'].map((n) => `src/renderer/${n}.ts`),
+    outdir: 'dist/renderer', bundle: true, platform: 'browser', format: 'iife', logLevel: 'warning',
   })
   mkdirSync('dist/renderer', { recursive: true })
   for (const f of readdirSync('src/renderer')) {

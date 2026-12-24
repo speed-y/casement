@@ -1,9 +1,8 @@
 {
   "name": "casement",
   "productName": "Casement",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A free, open source bar, launcher and window switcher for Windows 11, coloured by your wallpaper.",
-  "main": "dist/main.js",
   "license": "MIT",
   "author": "Casement contributors",
   "private": true,
@@ -12,52 +11,19 @@
     "typecheck": "tsc --noEmit",
     "test": "node build.mjs --tests && node --test \"dist-test/*.test.js\"",
     "preview": "node build.mjs && node scripts/preview.mjs",
-    "start": "node build.mjs && electron .",
-    "helper": "dotnet publish helper/Casement.Helper.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o build/helper",
-    "dist": "npm run build && npm run helper && electron-builder --win"
+    "tauri": "tauri",
+    "dist": "tauri build --bundles nsis"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^26.6.12",
-    "electron": "^45.8.2",
-    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "typescript": "^7.1.2"
   },
   "allowScripts": {
-    "electron@45.8.2": true,
-    "esbuild@0.28.2": true,
-    "electron-winstaller": false
+    "esbuild@0.28.2": true
   },
-  "build": {
-    "appId": "org.casement.app",
-    "productName": "Casement",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "dist/**/*",
-      "package.json"
-    ],
-    "extraResources": [
-      {
-        "from": "build/helper",
-        "to": "helper"
-      }
-    ],
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "icon": "assets/icon.png"
-    },
-    "nsis": {
-      "oneClick": true,
-      "perMachine": false
-    }
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0"
   }
 }

@@ -5,3 +5,5 @@ build/
 release/
 helper/bin/
 helper/obj/
+target/
+src-tauri/gen/

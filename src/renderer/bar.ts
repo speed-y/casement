@@ -1,8 +1,9 @@
 import { lineAt } from '../shared/lrc'
 import { parseQuickEvent } from '../shared/quickadd'
-import type { AppState, CalEvent, WidgetId } from '../shared/types'
+import type { AppState, CalEvent } from '../shared/types'
 import { applyPalette, bridge, fmtClock, fmtTime, h } from './bridge'
 import { icon, weatherIcon, weatherWord } from './icons'
+import { byId, type Ctx } from './widgets'
 
 let s: AppState
 const root = document.getElementById('root')!
@@ -78,7 +79,7 @@ function tickLive() {
 
 // ---------- Islands ----------
 
-const widgets: Record<WidgetId, () => HTMLElement | null> = {
+const widgets: Record<string, () => HTMLElement | null> = {
   system: () => h('div', { class: 'island surface', 'data-hit': true, title: 'Processor' },
     h('span', { html: icon('cpu', 15) }), h('span', { class: 'num' }, `${s.system.cpu}%`), h('span', { html: spark(s.system.cpuHistory) })),
 
@@ -127,11 +128,74 @@ const widgets: Record<WidgetId, () => HTMLElement | null> = {
     h('span', { class: 'num' }, fmtTime(now(), h24(), s.settings.worldClock.timeZone))),
 }
 
-function renderIslands() {
-  for (const [el, ids] of [[left, s.settings.left], [right, s.settings.right]] as const) {
-    patch(el, ids.map((id) => widgets[id]?.()).filter((x): x is HTMLElement => !!x))
+// ---------- Library widgets (see widgets.ts) ----------
+
+const wdata = new Map<string, { data: any; at: number; busy: boolean; cfg: string }>()
+
+function ctx(id: string): Ctx {
+  const getText = async (url: string, headers?: Record<string, string>) => {
+    const r = await bridge().invoke<{ status: number; body: string }>('httpGet', { url, headers })
+    if (!r || r.status < 200 || r.status >= 300) throw new Error(`HTTP ${r?.status}`)
+    return r.body
+  }
+  return {
+    s, id, cfg: s.settings.widgets?.[id] ?? {},
+    text: getText,
+    get: async (url, headers) => JSON.parse(await getText(url, headers)),
+    ping: (host) => bridge().invoke<number | null>('ping', { host }),
   }
 }
+
+function libraryIsland(id: string): HTMLElement | null {
+  const def = byId.get(id)
+  if (!def?.view) return null
+  let v = null
+  try { v = def.view(ctx(id), wdata.get(id)?.data) } catch { v = null }
+  v ??= { icon: def.load ? 'timer' : 'app', text: def.load ? '…' : '—' }
+  return h('div', { class: 'island surface', 'data-hit': true, 'data-pop': def.detail ? `w:${id}` : undefined, title: def.name },
+    h('span', { html: icon(v.icon, 15) }), h('span', { class: 'num' }, v.text), v.sub ? h('span', { class: 'sub' }, v.sub) : null,
+    v.meter != null ? h('span', { class: 'meter', html: `<i style="width:${Math.min(100, Math.max(0, v.meter))}%"></i>` }) : null)
+}
+
+async function loadWidgets() {
+  if (!s) return
+  for (const id of [...s.settings.left, ...s.settings.right]) {
+    const def = byId.get(id)
+    if (!def?.load) continue
+    const cfg = s.settings.widgets?.[id] ?? {}
+    const key = JSON.stringify(cfg)
+    const e = wdata.get(id) ?? { data: undefined, at: 0, busy: false, cfg: key }
+    if (e.cfg !== key) { e.cfg = key; e.at = 0 }
+    wdata.set(id, e)
+    const every = (id.startsWith('custom') && Number(cfg.every) > 0 ? Number(cfg.every) * 60 : def.every ?? 300) * 1000
+    if (e.busy || Date.now() - e.at < every) continue
+    e.busy = true
+    try { e.data = await def.load(ctx(id)) } catch { /* keep the last figure */ }
+    e.at = Date.now()
+    e.busy = false
+    renderIslands()
+  }
+}
+setInterval(loadWidgets, 5000)
+
+function renderIslands() {
+  for (const [el, ids] of [[left, s.settings.left], [right, s.settings.right]] as const) {
+    patch(el, ids.map((id) => (widgets[id] ? widgets[id]() : libraryIsland(id))).filter((x): x is HTMLElement => !!x))
+  }
+  fitPill()
+  reportHits()
+}
+
+// The pill stays centred, so it may only grow as far as the nearer group of islands.
+function fitPill() {
+  const mid = window.innerWidth / 2
+  const lastLeft = left.lastElementChild?.getBoundingClientRect().right ?? 0
+  const firstRight = right.firstElementChild?.getBoundingClientRect().left ?? window.innerWidth
+  const room = 2 * Math.min(mid - lastLeft, firstRight - mid) - 16
+  pill.style.maxWidth = `${Math.max(140, Math.min(460, room))}px`
+  pill.style.minWidth = `${Math.min(210, Math.max(120, room))}px`
+}
+window.addEventListener('resize', () => s && renderIslands())
 
 // ---------- Pill ----------
 
@@ -146,6 +210,13 @@ function renderPill() {
   if (s.toast && t - s.toast.at < 2500) {
     content = [h('span', { class: 'glyph', html: icon('check', 13) }), h('span', { class: 'label' }, s.toast.text)]
     cls = 'toast'
+  } else if (s.code && t - s.code.at < 5 * 60000) {
+    const v = s.code.value
+    const spaced = v.length === 6 ? `${v.slice(0, 3)} ${v.slice(3)}` : v
+    content = [h('span', { class: 'glyph', html: icon('key', 13) }), h('span', { class: 'label num code' }, spaced), h('span', { class: 'trail num' }, `${s.code.app ? s.code.app + ' · ' : ''}${fmtClock((s.code.at + 5 * 60000 - t) / 1000)}`)]
+    cls = 'alert'
+  } else if (s.notice && t - s.notice.at < 6000) {
+    content = [h('span', { class: 'glyph', html: icon('message', 13) }), h('span', { class: 'label notice' }, h('b', {}, s.notice.title), ' ', s.notice.body), h('span', { class: 'trail' }, s.notice.app)]
   } else if (timer?.finishedAt) {
     content = [h('span', { class: 'glyph', html: icon('timer', 13) }), h('span', { class: 'label' }, `${timer.label} done`), h('span', { class: 'trail' }, 'Dismiss')]
     cls = 'alert'
@@ -175,7 +246,10 @@ function renderPill() {
 }
 
 pill.addEventListener('click', () => {
-  if (s.timer?.finishedAt) bridge().invoke('timerCancel')
+  const t = now()
+  if (s.code && t - s.code.at < 5 * 60000) bridge().invoke('codeCopy')
+  else if (s.notice && t - s.notice.at < 6000) bridge().invoke('dismiss')
+  else if (s.timer?.finishedAt) bridge().invoke('timerCancel')
 })
 
 // ---------- Panel under the pill ----------
@@ -271,12 +345,12 @@ function todosCard(): HTMLElement | null {
 
 function stashCard(): HTMLElement {
   const card = h('div', { class: 'card' }, h('h4', { html: `${icon('file', 12)} Stash` }))
-  if (!s.stash.length) card.append(h('div', { class: 'drop-hint' }, 'Drop files on the pill to keep them here. Drag them out when you need them.'))
+  if (!s.stash.length) card.append(h('div', { class: 'drop-hint' }, 'Drop files on the pill to keep them here. Click one to find it, double-click to open it.'))
   else card.append(h('div', { class: 'stash' }, ...s.stash.map((p) => {
     const name = p.split(/[\\/]/).pop()!
     return h('div', {
-      class: 'file', draggable: 'true', title: p,
-      ondragstart: (e: DragEvent) => { e.preventDefault(); bridge().startDrag(p) },
+      class: 'file', title: `${p}\nClick to show in its folder, double-click to open`,
+      onclick: () => bridge().invoke('stashReveal', { path: p }),
       ondblclick: () => bridge().invoke('stashOpen', { path: p }),
     }, h('span', { html: icon('file', 13) }), h('span', {}, name),
       h('button', { html: icon('x', 11), title: 'Remove', onclick: () => bridge().invoke('stashRemove', { path: p }) }))
@@ -336,13 +410,21 @@ function weatherPopover(): HTMLElement | null {
       h('div', { class: 'num' }, `${d.high}°`), h('div', { class: 'num dim' }, `${d.low}°`)))))
 }
 
+function widgetPopover(id: string): HTMLElement | null {
+  const def = byId.get(id)
+  if (!def?.detail) return null
+  const lines = def.detail(ctx(id), wdata.get(id)?.data)
+  return h('div', {}, h('h4', { class: 'pop-title' }, def.name),
+    ...(lines.length ? lines.map((l) => h('div', { class: 'line' }, h('span', {}, l.left), l.right ? h('span', { class: 'dim num' }, l.right) : null)) : [h('div', { class: 'dim' }, 'Nothing yet')]))
+}
+
 let sliding = false
 let popKind: string | null = null
 let popAnchor: HTMLElement | null = null
 
 function renderPopover() {
   if (!popKind || !popAnchor || sliding) return
-  const body = popKind === 'quick' ? quickPopover() : popKind === 'weather' ? weatherPopover() : calendarCard()
+  const body = popKind === 'quick' ? quickPopover() : popKind === 'weather' ? weatherPopover() : popKind.startsWith('w:') ? widgetPopover(popKind.slice(2)) : calendarCard()
   if (!body) return
   const keepFocus = document.activeElement === addInput
   patch(popover, [body])
@@ -355,7 +437,21 @@ function renderPopover() {
 
 // ---------- Hover and click-through ----------
 
-let capturing = false
+// Rust lets clicks through everywhere except these rectangles, so they must follow the layout.
+let lastHits = ''
+function reportHits() {
+  requestAnimationFrame(() => {
+    const rects = [...document.querySelectorAll<HTMLElement>('[data-hit]')]
+      .filter((el) => !el.classList.contains('panel') || el.classList.contains('open'))
+      .map((el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((v) => Math.round(v)) })
+      .filter((r) => r[2] > 0 && r[3] > 0)
+    const key = JSON.stringify(rects)
+    if (key === lastHits) return
+    lastHits = key
+    bridge().invoke('hitRects', { rects })
+  })
+}
+
 let panelTimer: number | undefined
 let popTimer: number | undefined
 
@@ -366,6 +462,7 @@ function setPanel(open: boolean) {
     if (!open && panel.contains(document.activeElement) && document.hasFocus()) return
     panel.classList.toggle('open', open)
     if (open) { setPop(null, null); renderPanel() }
+    reportHits()
   }, open ? 140 : 280)
 }
 
@@ -378,11 +475,13 @@ function setPop(kind: string | null, anchor: HTMLElement | null) {
       panel.classList.remove('open')
       renderPopover()
       popover.classList.add('open')
+      reportHits()
     } else if (!kind) {
       if (popover.contains(document.activeElement) && document.hasFocus()) return
       popKind = null
       popAnchor = null
       popover.classList.remove('open')
+      reportHits()
     }
   }
   if (kind) apply()
@@ -391,8 +490,6 @@ function setPop(kind: string | null, anchor: HTMLElement | null) {
 
 function track(x: number, y: number) {
   const el = document.elementFromPoint(x, y) as HTMLElement | null
-  const hit = !!el?.closest('[data-hit]')
-  if (hit !== capturing) { capturing = hit; bridge().invoke('mouse', { capture: hit }) }
   setPanel(!!el?.closest('#pill, #panel'))
   const anchor = el?.closest<HTMLElement>('[data-pop]')
   if (anchor) setPop(anchor.dataset.pop!, anchor)
@@ -401,19 +498,18 @@ function track(x: number, y: number) {
 
 document.addEventListener('mousemove', (e) => track(e.clientX, e.clientY))
 document.addEventListener('mouseleave', () => track(-1, -1))
+bridge().on('pointer-out', () => track(-1, -1))
 
 // Files dropped on the pill or its panel go to the stash.
-document.addEventListener('dragover', (e) => {
-  const over = !!(e.target as HTMLElement).closest?.('#pill, #panel')
-  root.classList.toggle('dropping', over)
-  if (over) { e.preventDefault(); setPanel(true) }
-})
-document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) root.classList.remove('dropping') })
-document.addEventListener('drop', (e) => {
-  e.preventDefault()
-  root.classList.remove('dropping')
-  const paths = [...(e.dataTransfer?.files ?? [])].map((f) => bridge().pathForFile(f)).filter(Boolean)
-  if (paths.length) bridge().invoke('stashAdd', { paths })
+bridge().on('filedrop', (e: { type: string; paths: string[]; pos: { x: number; y: number } | null }) => {
+  const over = !!e.pos && !!(document.elementFromPoint(e.pos.x, e.pos.y) as HTMLElement | null)?.closest('#pill, #panel')
+  if (e.type === 'over' || e.type === 'enter') {
+    root.classList.toggle('dropping', over)
+    if (over) setPanel(true)
+  } else {
+    root.classList.remove('dropping')
+    if (e.type === 'drop' && over && e.paths.length) bridge().invoke('stashAdd', { paths: e.paths })
+  }
 })
 
 // ---------- Wiring ----------
@@ -425,6 +521,7 @@ function render() {
   renderPill()
   renderPanel()
   renderPopover()
+  loadWidgets()
 }
 
 bridge().on('state', (next: AppState) => { s = next; render() })

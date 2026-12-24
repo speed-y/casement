@@ -168,3 +168,12 @@ input { font: inherit; color: inherit; }
 .slider input { flex: 1; accent-color: var(--accent); }
 .forecast { display: grid; grid-template-columns: repeat(6, 1fr); text-align: center; gap: 4px; margin-top: 12px; font-size: 11.5px; }
 .forecast .ico { margin: 4px auto; color: var(--accent); }
+
+#pill .label.code { letter-spacing: 0.12em; font-size: 14px; }
+#pill .label.notice { text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 12.5px; }
+#pill .label.notice b { font-weight: 700; }
+.pop-title { margin: 0 0 8px; font-size: 11px; font-weight: 650; color: var(--dim); text-transform: uppercase; letter-spacing: 0.06em; }
+.line { display: flex; justify-content: space-between; gap: 12px; padding: 6px 2px; font-size: 12.5px; border-top: 1px solid var(--line); }
+.line:first-of-type { border-top: 0; }
+.line span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.line span:last-child { flex: none; }

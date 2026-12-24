@@ -1,3 +1,4 @@
+import { search, type AppEntry } from '../shared/search'
 import type { AppState, LauncherResult } from '../shared/types'
 import { applyPalette, bridge, h } from './bridge'
 import { icon } from './icons'
@@ -7,8 +8,18 @@ const list = document.getElementById('results')!
 document.getElementById('glass')!.innerHTML = icon('search', 20)
 
 let results: LauncherResult[] = []
+let apps: AppEntry[] = []
+let state: AppState | null = null
+let appsAt = 0
+
+// The app list takes a moment to build, so it is fetched when the launcher opens and kept for ten minutes.
+async function loadApps() {
+  if (Date.now() - appsAt < 600000 && apps.length) return
+  apps = (await bridge().invoke<AppEntry[]>('apps')) ?? []
+  appsAt = Date.now()
+  refresh()
+}
 let selected = 0
-let seq = 0
 
 const kindIcon: Record<LauncherResult['kind'], string> = { calc: 'calc', command: 'timer', app: 'app', setting: 'gear', web: 'web', window: 'window' }
 
@@ -23,11 +34,8 @@ function render() {
     h('span', { class: 'kbd' }, 'Enter'))))
 }
 
-async function refresh() {
-  const mine = ++seq
-  const r = await bridge().invoke<LauncherResult[]>('launcherSearch', { query: q.value })
-  if (mine !== seq) return
-  results = r ?? []
+function refresh() {
+  results = search(q.value, apps, state?.windows ?? [])
   selected = 0
   render()
 }
@@ -35,7 +43,26 @@ async function refresh() {
 function run(i: number) {
   const r = results[i]
   if (!r) return
-  bridge().invoke('launcherRun', { id: r.id })
+  const b = bridge()
+  const [kind, ...restParts] = r.id.split(':')
+  const rest = restParts.join(':')
+  b.invoke('launcherHide')
+  switch (kind) {
+    case 'calc': b.invoke('copy', { text: rest }); break
+    case 'timer': { const [secs, label] = rest.split(':'); b.invoke('timerStart', { seconds: Number(secs), label }); break }
+    case 'todo': b.invoke('todoAdd', { text: rest }); break
+    case 'event': { const sep = rest.indexOf(':'); b.invoke('eventAdd', { start: Number(rest.slice(0, sep)), title: rest.slice(sep + 1) }); break }
+    case 'app': b.invoke('launch', { path: rest }); break
+    case 'window': b.invoke('focus', { hwnd: rest }); break
+    case 'setting': b.invoke('openUri', { uri: rest }); break
+    case 'web': b.invoke('openUri', { uri: `https://duckduckgo.com/?q=${encodeURIComponent(rest)}` }); break
+    case 'own':
+      if (rest === 'settings') b.invoke('openSettings')
+      else if (rest === 'lock') b.invoke('lock')
+      else if (rest === 'screenshot') b.invoke('openUri', { uri: 'ms-screenclip:' })
+      else if (rest === 'quit') b.invoke('quit')
+      break
+  }
   q.value = ''
   refresh()
 }
@@ -48,7 +75,7 @@ q.addEventListener('keydown', (e) => {
   else if (e.key === 'Escape') { q.value = ''; bridge().invoke('launcherHide') }
 })
 
-bridge().on('launcher', () => { q.value = ''; q.focus(); refresh() })
-bridge().on('state', (s: AppState) => applyPalette(s))
-bridge().invoke<AppState>('getState').then((s) => s && applyPalette(s))
+bridge().on('launcher', () => { q.value = ''; q.focus(); refresh(); loadApps() })
+bridge().on('state', (s: AppState) => { state = s; applyPalette(s) })
+bridge().invoke<AppState>('getState').then((s) => { if (s) { state = s; applyPalette(s) } loadApps() })
 refresh()
